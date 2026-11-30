@@ -4,7 +4,13 @@
 
 ## 새 작업 폴더에서 씬 열기
 
-동물 모델, 파티클, 식생은 외부 에셋에 의존한다. Unity Package Manager의 My Assets에서 아래 패키지를 원본 메타파일과 함께 임포트한 뒤 `Assets/ArenaMVP/Scenes/Arena_MVP.unity`를 연다.
+동물 모델, 파티클, 식생에 사용하는 아래 에셋 팩은 각 개발자가 설치한다. 저장소에는 에셋 팩 원본이 포함되지 않는다.
+
+1. Unity Hub에서 이 프로젝트를 Unity **6000.3.29f1**로 열고, Unity Asset Store에 로그인한다.
+2. 아래 표의 패키지를 Asset Store에서 검색해 내 계정의 **My Assets**에 추가한다. 이미 보유한 패키지는 바로 다음 단계로 진행한다.
+3. Unity 에디터에서 **Window → Package Manager → My Assets**를 연다. 각 패키지를 선택하고 **Download → Import**를 눌러 표에 적힌 버전과 경로로 설치한다. 버전이 다르면 팀에서 사용하는 버전을 먼저 확인한다.
+4. 임포트된 폴더와 원본 `.meta`를 함께 유지한다. Unity는 `.meta`에 기록된 GUID로 프리팹과 파티클을 찾는다.
+5. 설치가 끝나면 `Assets/ArenaMVP/Scenes/Arena_MVP.unity`를 연다.
 
 | 패키지 | 사용 버전 | 임포트 경로 |
 |---|---|---|
