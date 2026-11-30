@@ -1,0 +1,1 @@
+{"name":"Pomapy.Server","references":["Pomapy.Shared"],"defineConstraints":["UNITY_SERVER || UNITY_EDITOR"],"autoReferenced":true}

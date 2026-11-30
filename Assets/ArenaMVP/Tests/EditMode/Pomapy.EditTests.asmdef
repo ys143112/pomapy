@@ -1,1 +1,1 @@
-{"name":"Pomapy.EditTests","references":["Pomapy.Arena"],"optionalUnityReferences":["TestAssemblies"],"includePlatforms":["Editor"]}
+{"name":"Pomapy.EditTests","references":["Pomapy.Shared"],"optionalUnityReferences":["TestAssemblies"],"includePlatforms":["Editor"]}

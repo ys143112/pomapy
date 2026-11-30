@@ -5,7 +5,7 @@ namespace Pomapy
 {
     public enum SkillBuild { Basic, Flame, Tide, Lightning, Pyromancer, FireField, Frost, Grove, Knight }
 
-    internal static class SkillBuilds
+    public static class SkillBuilds
     {
         public static readonly SkillBuild[] Options = (SkillBuild[])Enum.GetValues(typeof(SkillBuild));
         public const int FlameBonus = 6, TideHeal = 4, TideWindow = 2 * MatchController.Hz, LightningRefund = 18;

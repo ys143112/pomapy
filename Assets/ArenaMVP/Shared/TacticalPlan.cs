@@ -63,7 +63,7 @@ namespace Pomapy
             ["enemyClosing"] = new Sensor("직전 틱 상대가 나를 향해 이동", null, 1, (o,m) => o.enemyClosing ? 1 : 0),
             ["enemyWindingUp"] = new Sensor("상대가 예고 공격 준비 중", null, 1, (o,m) => o.enemyWindingUp ? 1 : 0)
         };
-        internal static Dictionary<string,string> AvailableSensors() =>
+        public static Dictionary<string,string> AvailableSensors() =>
             sensors.ToDictionary(p => p.Key, p => p.Value.label + (p.Value.Boolean ? " (bool)" : " (" + p.Value.unit + ", 0~" + p.Value.max.ToString("0.###", CultureInfo.InvariantCulture) + ")"));
 
         sealed class Guard
@@ -109,7 +109,7 @@ namespace Pomapy
         sealed class Stage { public string name; public Edge[] edges; public PlanRule[] rules; }
         Stage[] stages;
         Edge[] interrupts;
-        internal bool HasStages => stages != null;
+        public bool HasStages => stages != null;
 
         static bool IsNumber(JToken t) => t != null && (t.Type == JTokenType.Float || t.Type == JTokenType.Integer);
         static string Describe(Guard[] all) => all.Length == 0 ? "그 밖에는" : string.Join(" · ", all.Select(g => g.ToString()));
@@ -226,7 +226,7 @@ namespace Pomapy
         }
 
         // Independent first-tick probes. Stage history remains visible in Preview.
-        internal List<string> OpeningExamples(FighterBuild build)
+        public List<string> OpeningExamples(FighterBuild build)
         {
             var results = new List<string>();
             bool activeSkill = SkillBuilds.Active(build.skill);
