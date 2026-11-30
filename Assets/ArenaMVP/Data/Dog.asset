@@ -17,8 +17,7 @@ MonoBehaviour:
     maxHp: 60
     damage: 10
     interval: 50
-    approach: 2
-    retreat: 1.6
+    moveSpeed: 2
     range: 1.5
     allowed:
     - Approach

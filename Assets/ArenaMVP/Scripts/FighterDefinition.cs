@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace Pomapy
 {
@@ -9,7 +10,8 @@ namespace Pomapy
         public string name = "동물";
         public SkillBuild skill;
         public int maxHp = 60, damage = 10, interval = 50;
-        public float approach = 2f, retreat = 1.6f, range = 1.5f;
+        [FormerlySerializedAs("approach")] public float moveSpeed = 2f;
+        public float range = 1.5f;
         public string[] allowed = { "Approach", "BasicAttack", "Retreat", "StrafeLeft", "StrafeRight", "AimedStrike" };
 
         public FighterBuild Copy()

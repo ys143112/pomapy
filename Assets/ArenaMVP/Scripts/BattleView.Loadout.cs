@@ -140,7 +140,7 @@ namespace Pomapy
                 var stats = animal.build;
                 ui.fighter.text = stats.name + "   ·   " + animal.trait;
                 ui.stats.text = $"체력 {stats.maxHp}     공격 {stats.damage} / {stats.interval/(float)MatchController.Hz:0.##}초     사거리 {stats.range:0.##}m";
-                ui.movement.text = $"추격·선회 {stats.approach:0.##}m/s     후퇴 {stats.retreat:0.##}m/s";
+                ui.movement.text = $"이동 속도 {stats.moveSpeed:0.##} m/s";
             }
             for (int i = 0; i < ui.skills.Length; i++)
                 ui.skills[i].Show(SkillBuilds.Options[i] == seat.skill,seat.ready,SeatColor(p));

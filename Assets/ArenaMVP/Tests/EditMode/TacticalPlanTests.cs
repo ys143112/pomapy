@@ -33,22 +33,19 @@ public class TacticalPlanTests
 
     [TestCase(0)]
     [TestCase(1)]
-    public void PursuerCatchesAndDefeatsRetreatingOpponent(int pursuer)
+    public void PursuerAndRunnerUseTheirOwnMovementSpeed(int pursuer)
     {
         var dog = UnityEditor.AssetDatabase.LoadAssetAtPath<FighterDefinition>("Assets/ArenaMVP/Data/Dog.asset").build;
         var cat = UnityEditor.AssetDatabase.LoadAssetAtPath<FighterDefinition>("Assets/ArenaMVP/Data/Cat.asset").build;
         var match = new MatchController(dog,cat);
         int runner = 1 - pursuer;
-        Assert.Greater(match.Builds[pursuer].approach,match.Builds[runner].retreat);
         Draft(match,runner,Single("'Retreat'"));
         Draft(match,pursuer,Single("'Approach'",strike:true));
         Assert.IsTrue(match.Confirm(0,1));
         Assert.IsTrue(match.Confirm(1,1));
-        while (match.State.phase == Phase.Fighting && match.State.combatTick < MatchController.Limit) match.Step();
-        TestContext.WriteLine($"추격 {match.Builds[pursuer].name} · {match.State.combatTick}틱 · {match.State.result}");
-        Assert.Zero(match.State.seats[runner].hp);
-        Assert.Greater(match.State.seats[pursuer].hp,0);
-        Assert.Less(match.State.combatTick,MatchController.Limit);
+        match.Step();
+        Assert.AreEqual(match.Builds[runner].moveSpeed / MatchController.Hz, match.State.seats[runner].travelled, .0001f);
+        Assert.AreEqual(match.Builds[pursuer].moveSpeed / MatchController.Hz, match.State.seats[pursuer].travelled, .0001f);
     }
 
     [TestCase("hitsDealt","후퇴")]

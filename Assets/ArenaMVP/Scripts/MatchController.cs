@@ -320,19 +320,18 @@ namespace Pomapy
             s.stepX = s.stepZ = 0;
             Vector2 end;
             float speedScale = State.combatTick < s.job.slowUntil ? SkillBuilds.FrostSpeed : 1f;
-            float chase = b.approach * speedScale, retreat = b.retreat * speedScale;
+            float maxStep = b.moveSpeed * speedScale / Hz;
             if (d.intent != null && d.intent.band && d.actual != Move.Wait && d.actual != Move.BasicAttack)
             {
                 // Share one speed budget between radius correction and orbiting.
                 float error = distance - Mathf.Clamp(distance,d.intent.min,d.intent.max);
-                float speed = error < 0 ? retreat : chase;
-                float radial = Mathf.Clamp(error,-speed / Hz,speed / Hz);
+                float radial = Mathf.Clamp(error,-maxStep,maxStep);
                 if (radial > 0) radial = Mathf.Min(radial, Mathf.Max(0,distance-b.range));
                 if (IsStrafe(d.actual))
                 {
-                    radial = Mathf.Clamp(radial,-.8f*retreat/Hz,.8f*chase/Hz);
-                    float fraction = speed > 0 ? radial * Hz / speed : 0;
-                    float lateral = chase / Hz * Mathf.Sqrt(Mathf.Max(0,1-fraction*fraction));
+                    radial = Mathf.Clamp(radial,-.8f*maxStep,.8f*maxStep);
+                    float fraction = maxStep > 0 ? radial / maxStep : 0;
+                    float lateral = maxStep * Mathf.Sqrt(Mathf.Max(0,1-fraction*fraction));
                     end = StrafePosition(start + toward*radial,opponent,toward,d.actual,other,lateral);
                 }
                 else if (radial < 0) end = RetreatPosition(p,start,-toward,opponent,-radial);
@@ -341,11 +340,11 @@ namespace Pomapy
             else if (d.actual == Move.Approach)
             {
                 float gap = Mathf.Max(0, distance - b.range);
-                float step = Mathf.Min(chase / Hz, other == Move.Approach ? gap * 0.5f : gap);
+                float step = Mathf.Min(maxStep, other == Move.Approach ? gap * 0.5f : gap);
                 end = InsideCourt(start + toward * step);
             }
-            else if (d.actual == Move.Retreat) end = RetreatPosition(p, start, -toward, opponent, retreat / Hz);
-            else if (IsStrafe(d.actual)) end = StrafePosition(start, opponent, toward, d.actual, other, chase / Hz);
+            else if (d.actual == Move.Retreat) end = RetreatPosition(p, start, -toward, opponent, maxStep);
+            else if (IsStrafe(d.actual)) end = StrafePosition(start, opponent, toward, d.actual, other, maxStep);
             else return;
             if (end == start) d.actual = Move.Wait;
             var displacement = end - start;

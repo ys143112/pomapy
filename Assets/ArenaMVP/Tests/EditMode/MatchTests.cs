@@ -114,7 +114,7 @@ public class MatchTests
             m.Step();
             float after=m.State.seats[1].x-m.State.seats[0].x;
             Assert.AreEqual(strategy==Press?"대기":"후퇴",m.State.seats[1].action);
-            Assert.AreEqual(strategy==Press?0:m.Builds[1].retreat/MatchController.Hz,after-before,.0001f);
+            Assert.AreEqual(strategy==Press?0:m.Builds[1].moveSpeed/MatchController.Hz,after-before,.0001f);
             TestContext.WriteLine(m.State.seats[1].comparison);
         }
         var rule=Strategy.Parse(Low,new FighterBuild());
@@ -228,7 +228,7 @@ public class MatchTests
         m.Confirm(0,1); m.Confirm(1,1);
         var cat=m.State.seats[1];
         cat.x=6;
-        float step=m.Builds[1].retreat/MatchController.Hz;
+        float step=m.Builds[1].moveSpeed/MatchController.Hz;
         for(int i=0;i<Math.Ceiling(5.5/step);i++)
         {
             float dx=cat.x, dz=cat.z;
