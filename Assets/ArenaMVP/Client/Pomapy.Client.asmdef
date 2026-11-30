@@ -1,0 +1,1 @@
+{"name":"Pomapy.Client","references":["Pomapy.Shared","Pomapy.Server","Unity.InputSystem","Unity.ugui"],"autoReferenced":true}

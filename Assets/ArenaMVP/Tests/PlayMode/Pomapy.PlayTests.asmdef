@@ -1,1 +1,1 @@
-{"name":"Pomapy.PlayTests","references":["Pomapy.Arena","Unity.ugui"],"optionalUnityReferences":["TestAssemblies"]}
+{"name":"Pomapy.PlayTests","references":["Pomapy.Client","Pomapy.Shared","Pomapy.Server","Unity.ugui"],"optionalUnityReferences":["TestAssemblies"]}

@@ -1,4 +1,3 @@
-#if UNITY_SERVER || UNITY_EDITOR
 using System;
 using System.Collections;
 using System.Text;
@@ -142,4 +141,3 @@ openingExamples는 서로 독립적인 시작 상황이며 과거 사건이 없�
         }
     }
 }
-#endif

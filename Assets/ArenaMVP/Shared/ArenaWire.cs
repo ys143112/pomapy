@@ -24,7 +24,7 @@ namespace Pomapy
     }
 
     // One ordered, length-prefixed stream per seat. Never wait for a slow peer on Unity's thread.
-    internal sealed class ArenaWire : IDisposable
+    public sealed class ArenaWire : IDisposable
     {
         readonly TcpClient socket;
         readonly BlockingCollection<byte[]> outgoing = new BlockingCollection<byte[]>(64);
