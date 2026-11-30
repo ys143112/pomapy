@@ -13,15 +13,17 @@ MonoBehaviour:
   m_Name: Pig
   m_EditorClassIdentifier: Pomapy.Arena::Pomapy.FighterDefinition
   animalId: pig
+  trait: 튼튼한 연타형
   prefab: {fileID: 2148279536830104911, guid: 47e43574308e73d43be51f105425e857, type: 3}
+  coatMaterial: {fileID: 2100000, guid: 611bd70b2a9a4ebca48a2d5884be9824, type: 2}
   animationOverride: {fileID: 0}
   build:
     name: 돼지
-    maxHp: 60
-    damage: 10
-    interval: 50
-    approach: 2
-    retreat: 1.6
+    maxHp: 360
+    damage: 11
+    interval: 43
+    approach: 2.08
+    retreat: 1.32
     range: 1.5
     allowed:
     - Approach

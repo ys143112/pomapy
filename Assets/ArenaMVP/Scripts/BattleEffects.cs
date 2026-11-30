@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Pomapy
 {
     [Serializable]
-    internal sealed class BattleEffects
+    internal sealed partial class BattleEffects
     {
         [SerializeField] GameObject windup, hit, miss, knockout;
         [SerializeField] GameObject[] slashes;
@@ -17,6 +17,7 @@ namespace Pomapy
         {
             public readonly Burst charge = new Burst(), contact = new Burst(), whiff = new Burst(), fall = new Burst();
             public readonly Burst[] blade = { new Burst(), new Burst(), new Burst(), new Burst() };
+            public readonly JobEffects job = new JobEffects();
             public readonly Burst splash = new Burst(), embers = new Burst();
         }
 
@@ -49,10 +50,10 @@ namespace Pomapy
                 fx.fall.Sample(knockout, particleMaterial, parent, fallTick, now, 45,
                     impact - Vector3.up * .24f, Quaternion.identity, .085f, seed);
 
-                var target = state.seats[1-p];
-                int strikeTick = target.lastImpactTick;
-                var style = seat.lastSkillTick == strikeTick ? seat.skill : SkillBuild.Basic;
-                var point = new Vector3(target.impactX, .45f, target.impactZ);
+                ShowJob(fx.job, seat, parent, state.combatTick, finishTicks, state.phase == Phase.Finished, seed);
+                int strikeTick = seat.lastMeleeTick;
+                var style = !SkillBuilds.Active(seat.skill) && seat.lastSkillTick == strikeTick ? seat.skill : SkillBuild.Basic;
+                var point = new Vector3(seat.meleeTargetX, .45f, seat.meleeTargetZ);
                 // Namu's child impact is about seven local units down the prefab's -Z axis.
                 var bladeFacing = facing * Quaternion.Euler(0, 180, 0);
                 for (int i = 0; i < slashes.Length; i++)
@@ -77,6 +78,7 @@ namespace Pomapy
                 foreach (var blade in fx.blade) blade.Stop();
                 fx.splash.Stop();
                 fx.embers.Stop();
+                fx.job.Clear();
             }
             matchId = null;
         }
@@ -85,22 +87,30 @@ namespace Pomapy
         // duplicate snapshot, paused editor or delayed network frame from replaying a hit.
         sealed class Burst
         {
+            GameObject source;
             ParticleSystem system;
             ParticleSystem[] layers;
             int currentTick = -1;
             float sampledSeconds;
 
             public void Sample(GameObject prefab, Material material, Transform parent, int tick, float now,
-                int duration, Vector3 position, Quaternion facing, float scale, uint seed, bool useAuthoredMaterials = false)
+                int duration, Vector3 position, Quaternion facing, float scale, uint seed, bool useAuthoredMaterials = false, bool follow = false)
             {
                 float age = now - tick;
-                if (tick < 0 || age < 0 || age >= duration)
+                if (!prefab || tick < 0 || age < 0 || age >= duration)
                 {
                     Stop();
                     return;
                 }
+                if (system && source != prefab)
+                {
+                    Stop();
+                    UnityEngine.Object.Destroy(system.gameObject);
+                    system = null;
+                }
                 if (!system)
                 {
+                    source = prefab;
                     var instance = UnityEngine.Object.Instantiate(prefab, parent);
                     system = instance.GetComponent<ParticleSystem>();
                     layers = instance.GetComponentsInChildren<ParticleSystem>(true);
@@ -128,6 +138,7 @@ namespace Pomapy
                     currentTick = tick;
                     sampledSeconds = 0;
                 }
+                if (follow) system.transform.SetPositionAndRotation(position, facing * prefab.transform.localRotation);
                 float seconds = age / MatchController.Hz;
                 if (restart || seconds > sampledSeconds)
                 {

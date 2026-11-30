@@ -10,20 +10,23 @@ namespace Pomapy
         static readonly int Attack = Animator.StringToHash("Base Layer.Attack");
         readonly Transform visual, mount;
         readonly Animator animator;
+        readonly BuildMotion motion;
         readonly Vector3 clipOrigin, meshFoot;
         readonly float modelScale, range;
         readonly LineRenderer trace;
         readonly MaterialPropertyBlock traceColor = new MaterialPropertyBlock();
         public string AnimalId { get; }
 
-        public AnimalBattlePose(Transform visual, FighterDefinition animal, Material strikeMaterial)
+        public AnimalBattlePose(Transform visual, FighterDefinition animal, Material strikeMaterial, BuildClips clips)
         {
             this.visual = visual;
             AnimalId = animal.animalId;
             range = animal.build.range;
             mount = new GameObject("Animation mount").transform;
-            mount.SetParent(visual, false);
+            motion = new BuildMotion(visual, strikeMaterial, clips);
+            mount.SetParent(motion.Body, false);
             var model = Object.Instantiate(animal.prefab, mount, false);
+            animal.ApplyCoat(model);
             animator = model.GetComponent<Animator>();
             if (animal.animationOverride) animator.runtimeAnimatorController = animal.animationOverride;
             animator.applyRootMotion = false;
@@ -48,10 +51,12 @@ namespace Pomapy
 
         public void Remove()
         {
-            mount.gameObject.SetActive(false);
-            trace.enabled = false;
-            Object.Destroy(mount.gameObject);
-            Object.Destroy(trace.gameObject);
+            motion.Remove();
+            if (trace)
+            {
+                trace.enabled = false;
+                Object.Destroy(trace.gameObject);
+            }
         }
 
         void Sample(int clip, float phase)
@@ -104,13 +109,18 @@ namespace Pomapy
             if (aim == Vector3.zero) aim = toward;
 
             float strikeAge = Mathf.Min(seat.TicksSinceStrike(tick), tick - seat.lastMiss) + endingTicks;
-            float hitAge = enemy.TicksSinceStrike(tick) + endingTicks;
+            float hitAge = tick - seat.lastImpactTick + endingTicks;
             bool winding = seat.windupUntil >= tick;
             float windup = winding ? 1f - (seat.windupUntil - tick) / (float)MatchController.WindupTicks : 0;
             var step = new Vector3(seat.stepX, 0, seat.stepZ);
             bool moving = step.sqrMagnitude > 0 && !finished;
             // Every path, including orbiting and wall-following, faces its actual displacement.
             Vector3 facing = moving ? step.normalized : winding || strikeAge < 16 ? aim : toward;
+            if (!moving && SkillBuilds.Projectile(seat.skill) && tick - seat.lastSkillTick < 12)
+            {
+                var castAim = new Vector3(seat.job.toX-seat.job.fromX, 0, seat.job.toZ-seat.job.fromZ);
+                if (castAim.sqrMagnitude > 0) facing = castAim.normalized;
+            }
             float stride = Mathf.Repeat(seat.travelled / .78f, 1f);
             int clip = Idle;
             float phase = Mathf.Repeat((tick + endingTicks) / 38f, 1f);
@@ -156,6 +166,7 @@ namespace Pomapy
             PlaceModel();
             visual.localPosition = offset + Vector3.up * lift;
             visual.rotation = Quaternion.LookRotation(facing) * Quaternion.Euler(pitch, 0, roll);
+            motion.Show(seat, tick + endingTicks);
             ShowStrike(seat, aim, winding, strikeAge, tick - seat.lastMiss < seat.TicksSinceStrike(tick));
         }
     }

@@ -10,7 +10,7 @@ using UnityEngine.UI;
 
 public class SceneFlowTests
 {
-    const string Press = "{\"version\":1,\"rules\":[{\"all\":[[\"distance\",\">\",1.5]],\"do\":\"Approach\"},{\"all\":[],\"do\":\"BasicAttack\"}]}";
+    const string Press = @"{""version"":2,""global"":[],""stages"":[{""name"":""교전"",""next"":[],""rules"":[{""all"":[],""do"":""Approach"",""strike"":true}]}]}";
     const string Screen = "Canvas/HUD/Screen/";
     static IEnumerator Compile(string text,FighterBuild build,Action<string,string> done)
     {
@@ -23,9 +23,9 @@ public class SceneFlowTests
         Assert.IsTrue(button.interactable,path);
         button.onClick.Invoke();
     }
-    static IEnumerator Until(Func<bool> condition)
+    static IEnumerator Until(Func<bool> condition, float seconds = 12)
     {
-        float timeout=Time.realtimeSinceStartup+12;
+        float timeout=Time.realtimeSinceStartup+seconds;
         while(!condition() && Time.realtimeSinceStartup<timeout) yield return null;
         Assert.IsTrue(condition(),"화면 전환 시간 초과");
         yield return null;
@@ -56,12 +56,12 @@ public class SceneFlowTests
                 Click("Editor "+id+"/검증된 전략 확정");
                 if(p==0) { yield return null; Assert.AreEqual(0,root.State.combatTick); }
             }
-            yield return Until(()=>root.State.seats[1].hp<40);
+            yield return Until(()=>root.State.seats[1].hp < root.State.seats[1].maxHp);
             var visual = root.view.fighters[0].Find("Visual");
             Assert.Greater(visual.localPosition.magnitude, .01f, "적중한 캐릭터에 돌진 동작이 보여야 합니다.");
             var damage = GameObject.Find(Screen+"Damage B").GetComponent<Text>();
             Assert.IsTrue(damage.enabled);
-            Assert.AreEqual("−10", damage.text);
+            Assert.AreEqual("−" + root.State.seats[1].lastDamageTaken, damage.text);
             Click("Strategy B/기회 사용");
             yield return null;yield return null;
             Assert.AreEqual(1,root.State.seats[1].chances);
@@ -78,7 +78,7 @@ public class SceneFlowTests
             Click("Editor B/검증된 전략 확정");
             yield return Until(()=>root.State.combatTick>tick);
             Assert.Less(root.State.combatTick-tick,15);
-            yield return Until(()=>root.State.phase==Phase.Finished);
+            yield return Until(()=>root.State.phase==Phase.Finished, MatchController.Limit / MatchController.Hz + 2);
             Click("Result/새 전략으로 다시 경기");
             yield return null;yield return null;
             Assert.AreNotEqual(first,root.State.matchId);

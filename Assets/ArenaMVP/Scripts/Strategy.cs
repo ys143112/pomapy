@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace Pomapy
 {
-    public enum Move { Wait, Approach, BasicAttack, Retreat, StrafeLeft, StrafeRight, AimedStrike }
+    public enum Move { Wait, Approach, BasicAttack, Retreat, StrafeLeft, StrafeRight, AimedStrike, UseSkill }
 
     public sealed partial class Strategy
     {
@@ -61,6 +61,7 @@ namespace Pomapy
         static readonly Dictionary<Move,(string label,string meaning)> actions = new Dictionary<Move,(string,string)>
         {
             { Move.AimedStrike, ("예고 공격", "방향을 고정하고 0.3초 예고 후 부채꼴 범위에 타격. 기본 공격과 쿨다운 공유") },
+            { Move.UseSkill, ("스킬 시전", "선택한 빌드의 액티브 스킬을 한 번 사용") },
             { Move.Wait, ("대기", "제자리에서 대기") },
             { Move.Approach, ("접근", "기본 공격 사거리까지 상대에게 접근") },
             { Move.BasicAttack, ("기본 공격", "사거리 안에서 쿨다운이 끝났을 때 한 번 공격") },
@@ -72,7 +73,7 @@ namespace Pomapy
         public static string Label(Move move) => actions[move].label;
 
         internal static bool Permitted(Move move, FighterBuild build) =>
-            move == Move.Wait || Array.IndexOf(build.allowed, move.ToString()) >= 0;
+            move == Move.UseSkill ? SkillBuilds.Active(build.skill) : move == Move.Wait || Array.IndexOf(build.allowed, move.ToString()) >= 0;
 
         public static Dictionary<string,string> AvailableActions(FighterBuild build) =>
             actions.Where(pair => Permitted(pair.Key, build)).ToDictionary(pair => pair.Key.ToString(), pair => pair.Value.meaning);
@@ -117,7 +118,7 @@ namespace Pomapy
                     "마지막 행에만 기본 행동이 한 번 필요합니다.");
                 var action = row["do"];
                 string id = action.Type == JTokenType.String ? (string)action : "";
-                Require(Enum.TryParse(id, out Move move) && move.ToString() == id && actions.ContainsKey(move) && move != Move.AimedStrike && Permitted(move, build), "사용할 수 없는 행동입니다.");
+                Require(Enum.TryParse(id, out Move move) && move.ToString() == id && actions.ContainsKey(move) && move != Move.AimedStrike && move != Move.UseSkill && Permitted(move, build), "사용할 수 없는 행동입니다.");
                 var rule = new Rule { action = move, conditions = all.Select(ParseCondition).ToArray() };
                 strategy.rules.Add(rule);
                 lines.Add((all.Count == 0 ? "그 밖에는" : string.Join(" · ", rule.conditions.Select(c => c.ToString()))) + " → " + Label(rule.action));

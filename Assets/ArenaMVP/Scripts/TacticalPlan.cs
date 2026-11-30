@@ -27,7 +27,7 @@ namespace Pomapy
         {
             public double hpRatio, distance;
             public int tick;
-            public bool recentHit, attackReady, enemyClosing, enemyWindingUp, skillReady;
+            public bool recentHit, attackReady, enemyClosing, enemyWindingUp, skillReady, inSkillRange, inEnemyFire, inOwnGrove, counterReady, incomingBolt;
         }
 
         sealed class Sensor
@@ -48,12 +48,17 @@ namespace Pomapy
         {
             ["hpRatio"] = new Sensor("내 체력 비율", "", 1, (o,m) => o.hpRatio),
             ["distance"] = new Sensor("상대와 거리", "m", Math.Sqrt(208), (o,m) => o.distance),
-            ["combatSeconds"] = new Sensor("경기 전투 시간", "초", 30, (o,m) => o.tick / (double)MatchController.Hz),
-            ["stageSeconds"] = new Sensor("현재 단계 경과", "초", 30, (o,m) => (o.tick - m.entered) / (double)MatchController.Hz),
+            ["combatSeconds"] = new Sensor("경기 전투 시간", "초", MatchController.Limit / MatchController.Hz, (o,m) => o.tick / (double)MatchController.Hz),
+            ["stageSeconds"] = new Sensor("현재 단계 경과", "초", MatchController.Limit / MatchController.Hz, (o,m) => (o.tick - m.entered) / (double)MatchController.Hz),
             ["hitsDealt"] = new Sensor("이 단계에서 내가 맞힌 횟수", "회", MatchController.Limit, (o,m) => m.hits),
             ["hitsTaken"] = new Sensor("이 단계에서 내가 맞은 횟수", "회", MatchController.Limit, (o,m) => m.taken),
             ["attackReady"] = new Sensor("내 공격 준비 완료", null, 1, (o,m) => o.attackReady ? 1 : 0),
             ["skillReady"] = new Sensor("선택 빌드의 발동 조건 준비", null, 1, (o,m) => o.skillReady ? 1 : 0),
+            ["inSkillRange"] = new Sensor("선택한 액티브 스킬의 사거리 안", null, 1, (o,m) => o.inSkillRange ? 1 : 0),
+            ["incomingBolt"] = new Sensor("상대 투사체 준비 또는 비행 중", null, 1, (o,m) => o.incomingBolt ? 1 : 0),
+            ["inEnemyFire"] = new Sensor("상대 불장판 안", null, 1, (o,m) => o.inEnemyFire ? 1 : 0),
+            ["inOwnGrove"] = new Sensor("내 치유 지대 안", null, 1, (o,m) => o.inOwnGrove ? 1 : 0),
+            ["counterReady"] = new Sensor("방패로 막아 강화된 검격 준비", null, 1, (o,m) => o.counterReady ? 1 : 0),
             ["recentHit"] = new Sensor("최근 0.5초 내 내 적중", null, 1, (o,m) => o.recentHit ? 1 : 0),
             ["enemyClosing"] = new Sensor("직전 틱 상대가 나를 향해 이동", null, 1, (o,m) => o.enemyClosing ? 1 : 0),
             ["enemyWindingUp"] = new Sensor("상대가 예고 공격 준비 중", null, 1, (o,m) => o.enemyWindingUp ? 1 : 0)
@@ -209,10 +214,11 @@ namespace Pomapy
                     {
                         Require(row["strike"].Type == JTokenType.Boolean, "공격 우선 여부를 확인하세요.");
                         intent.strike = (bool)row["strike"];
-                        Require(!intent.strike || (Permitted(Move.BasicAttack,build) && intent.move != Move.AimedStrike), "기본 공격 우선을 사용할 수 없습니다.");
+                        Require(!intent.strike || (Permitted(Move.BasicAttack,build) && intent.move != Move.AimedStrike && intent.move != Move.UseSkill), "기본 공격 우선을 사용할 수 없습니다.");
                     }
                     stage.rules[j] = new PlanRule { all = all, intent = intent };
-                    preview.Add($"  {Describe(all)} → {intent.Description}");
+                    string action = intent.move == Move.UseSkill ? SkillBuilds.ActionLabel(build.skill) : intent.Description;
+                    preview.Add($"  {Describe(all)} → {action}");
                 }
             }
             plan.Preview = string.Join("\n",preview);
@@ -223,20 +229,26 @@ namespace Pomapy
         internal List<string> OpeningExamples(FighterBuild build)
         {
             var results = new List<string>();
+            bool activeSkill = SkillBuilds.Active(build.skill);
+            double far = Math.Max(build.range + 3, SkillBuilds.Range(build.skill) + 1);
+            var skillStates = activeSkill ? new[]{true,false} : new[]{build.skill == SkillBuild.Flame};
             foreach (double hp in new[]{1d,.25d})
-            foreach (double distance in new[]{(double)build.range, Math.Min(Math.Sqrt(208),build.range+3)})
+            foreach (double distance in new[]{(double)build.range, Math.Min(Math.Sqrt(208),far)})
             foreach (bool ready in new[]{true,false})
+            foreach (bool skillReady in skillStates)
             {
-                var o = new Observation { hpRatio = hp, distance = distance, attackReady = ready, skillReady = build.skill == SkillBuild.Flame };
+                var o = new Observation { hpRatio = hp, distance = distance, attackReady = ready, skillReady = skillReady, inSkillRange = SkillBuilds.InRange(build.skill,distance) };
                 var intent = Evaluate(o,new Memory(),out var name,out _);
                 bool canAttack = ready && distance <= build.range;
                 var selected = intent.Choose(distance,canAttack);
                 var actual = selected;
                 if (((selected == Move.BasicAttack || selected == Move.AimedStrike) && !canAttack) ||
-                    (selected == Move.Approach && distance <= build.range)) actual = Move.Wait;
+                    (selected == Move.UseSkill && !(o.inSkillRange && o.skillReady)) || (selected == Move.Approach && distance <= build.range)) actual = Move.Wait;
                 string movement = intent.band && (actual == Move.StrafeLeft || actual == Move.StrafeRight)
                     ? " + " + intent.Description : "";
-                results.Add($"HP {hp:P0}, {distance:0.##}m, 쿨다운 {(ready ? "완료" : "중")} → {name} · {Label(actual)}{movement}");
+                string skillState = activeSkill ? (skillReady ? ", 스킬 준비" : ", 스킬 재사용 중") : "";
+                string action = actual == Move.UseSkill ? SkillBuilds.ActionLabel(build.skill) : Label(actual);
+                results.Add($"HP {hp:P0}, {distance:0.##}m, 쿨다운 {(ready ? "완료" : "중")}{skillState} → {name} · {action}{movement}");
             }
             return results;
         }

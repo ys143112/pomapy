@@ -51,7 +51,7 @@ public class MatchTests
         Assert.IsFalse(m.State.seats[0].valid);
     }
     [TestCase(0)]
-    [TestCase(1499)]
+    [TestCase(MatchController.Limit - 1)]
     public void E02_SimultaneousKnockoutBeforeTimeout(int tick)
     {
         var m=Make(); Start(m);
@@ -59,10 +59,10 @@ public class MatchTests
         m.State.combatTick=tick;m.Step();
         Assert.AreEqual("무승부 · 동시 탈락",m.State.result);
     }
-    [Test] public void E03_TimeoutAt1500()
+    [Test] public void E03_TimeoutAtCombatLimit()
     {
         var m=Make(0); Start(m);
-        for(int i=0;i<1499;i++)m.Step();
+        for(int i=0;i<MatchController.Limit - 1;i++)m.Step();
         Assert.AreEqual(Phase.Fighting,m.State.phase);
         m.Step();Assert.AreEqual("무승부 · 제한 시간",m.State.result);
     }

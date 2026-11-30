@@ -13,16 +13,18 @@ MonoBehaviour:
   m_Name: Cow
   m_EditorClassIdentifier: Pomapy.Arena::Pomapy.FighterDefinition
   animalId: cow
+  trait: 높은 체력과 강타 / 느린 발
   prefab: {fileID: 1103932924176137462, guid: 2dcaf18a077abef4da9a331fff5eae49, type: 3}
+  coatMaterial: {fileID: 2100000, guid: 611bd70b2a9a4ebca48a2d5884be9824, type: 2}
   animationOverride: {fileID: 0}
   build:
     name: 소
-    maxHp: 60
-    damage: 10
-    interval: 50
-    approach: 2
-    retreat: 1.6
-    range: 1.5
+    maxHp: 400
+    damage: 16
+    interval: 62
+    approach: 1.9
+    retreat: 1.25
+    range: 1.55
     allowed:
     - Approach
     - BasicAttack

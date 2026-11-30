@@ -24,8 +24,15 @@ namespace Pomapy
     public class FighterDefinition : ScriptableObject
     {
         public string animalId;
+        public string trait;
         public GameObject prefab;
+        public Material coatMaterial;
         public RuntimeAnimatorController animationOverride;
         public FighterBuild build = new FighterBuild();
+
+        public void ApplyCoat(GameObject model)
+        {
+            if (coatMaterial) model.GetComponent<MeshRenderer>().sharedMaterial = coatMaterial;
+        }
     }
 }

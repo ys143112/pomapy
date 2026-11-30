@@ -13,15 +13,17 @@ MonoBehaviour:
   m_Name: Chicken
   m_EditorClassIdentifier: Pomapy.Arena::Pomapy.FighterDefinition
   animalId: chicken
+  trait: 가장 빠른 연타 / 가벼운 한 방
   prefab: {fileID: 6958984192264476302, guid: 3822c4b8bea3018459fa4d911fc74af7, type: 3}
+  coatMaterial: {fileID: 2100000, guid: 611bd70b2a9a4ebca48a2d5884be9824, type: 2}
   animationOverride: {fileID: 0}
   build:
     name: 닭
-    maxHp: 60
-    damage: 10
-    interval: 50
-    approach: 2
-    retreat: 1.6
+    maxHp: 265
+    damage: 8
+    interval: 27
+    approach: 2.55
+    retreat: 1.46
     range: 1.5
     allowed:
     - Approach

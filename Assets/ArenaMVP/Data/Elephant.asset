@@ -13,16 +13,18 @@ MonoBehaviour:
   m_Name: Elephant
   m_EditorClassIdentifier: Pomapy.Arena::Pomapy.FighterDefinition
   animalId: elephant
+  trait: 최고 체력과 한 방 / 긴 공격 간격
   prefab: {fileID: 1634637047151383498, guid: f2333d5c0e4e7304cb6b4f4a92393484, type: 3}
+  coatMaterial: {fileID: 2100000, guid: 611bd70b2a9a4ebca48a2d5884be9824, type: 2}
   animationOverride: {fileID: 0}
   build:
     name: 코끼리
-    maxHp: 60
-    damage: 10
-    interval: 50
-    approach: 2
-    retreat: 1.6
-    range: 1.5
+    maxHp: 470
+    damage: 21
+    interval: 82
+    approach: 1.7
+    retreat: 1.12
+    range: 1.65
     allowed:
     - Approach
     - BasicAttack

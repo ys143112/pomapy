@@ -1,50 +1,95 @@
+using System;
 using UnityEngine;
 
 namespace Pomapy
 {
-    public enum SkillBuild { Basic, Flame, Tide, Lightning }
+    public enum SkillBuild { Basic, Flame, Tide, Lightning, Pyromancer, FireField, Frost, Grove, Knight }
 
     internal static class SkillBuilds
     {
-        public static readonly SkillBuild[] Options = { SkillBuild.Basic, SkillBuild.Flame, SkillBuild.Tide, SkillBuild.Lightning };
+        public static readonly SkillBuild[] Options = (SkillBuild[])Enum.GetValues(typeof(SkillBuild));
         public const int FlameBonus = 6, TideHeal = 4, TideWindow = 2 * MatchController.Hz, LightningRefund = 18;
         public const float ChargeDistance = 2.5f;
+        public const int FireImpact = 14, BurnDamage = 4, BurnPulses = 4, BurnPeriod = 35;
+        public const int FrostDamage = 11, SlowTicks = 120, GuardTicks = 100, CounterWindow = 150, CounterBonus = 14;
+        public const float FrostSpeed = .65f, GuardMultiplier = .40f;
+        public const int FieldDamage = 7, GroveHeal = 8, ZonePeriod = 40, ZonePulses = 5;
+        public const int ThrowTicks = 10, PlantTicks = 14;
+        public const int ZoneDelay = 28, ZoneDuration = ZoneDelay + (ZonePulses - 1) * ZonePeriod + 1;
+        public const float FieldRadius = 1.5f, GroveRadius = 1.65f, BoltRadius = .52f, BoltSpeed = 6f;
 
+        public static bool Active(SkillBuild build) => build == SkillBuild.Pyromancer || build == SkillBuild.FireField ||
+            build == SkillBuild.Frost || build == SkillBuild.Grove || build == SkillBuild.Knight;
+        public static bool Projectile(SkillBuild build) => build == SkillBuild.Pyromancer || build == SkillBuild.Frost;
+        public static float Range(SkillBuild build) => build switch {
+            SkillBuild.Pyromancer => 5, SkillBuild.FireField => 4.5f, SkillBuild.Frost => 5.5f, _ => 0
+        };
+        public static bool InRange(SkillBuild build, double distance) =>
+            Active(build) && (Range(build) == 0 || distance <= Range(build) + .00001);
+        public static int Cooldown(SkillBuild build) => build switch {
+            SkillBuild.Pyromancer => 240, SkillBuild.FireField => 340, SkillBuild.Frost => 250,
+            SkillBuild.Grove => 400, SkillBuild.Knight => 280, _ => 0
+        };
         public static string Name(SkillBuild build) => build switch {
-            SkillBuild.Flame => "화염 강타", SkillBuild.Tide => "파도 반격",
-            SkillBuild.Lightning => "번개 기동", _ => "기본형"
+            SkillBuild.Flame => "화염 강타", SkillBuild.Tide => "파도 반격", SkillBuild.Lightning => "번개 기동",
+            SkillBuild.Pyromancer => "화염술사", SkillBuild.FireField => "화산술사", SkillBuild.Frost => "서리술사",
+            SkillBuild.Grove => "숲지기", SkillBuild.Knight => "방패기사", _ => "기본형"
         };
-
+        public static string ActionLabel(SkillBuild build) => build switch {
+            SkillBuild.Pyromancer => "화염탄 투척", SkillBuild.FireField => "불장판 설치",
+            SkillBuild.Frost => "서리창 발사", SkillBuild.Grove => "치유 지대 설치",
+            SkillBuild.Knight => "방패 들기", _ => Name(build)
+        };
         public static string Description(SkillBuild build) => build switch {
-            SkillBuild.Flame => $"예고 공격을 맞히면 피해 +{FlameBonus}.",
-            SkillBuild.Tide => $"피격 후 {TideWindow / MatchController.Hz}초 안에 반격을 맞히면 HP {TideHeal} 회복. 피격당 한 번.",
-            SkillBuild.Lightning => $"{ChargeDistance}m 이동 후 적중하면 다음 공격이 {LightningRefund / (float)MatchController.Hz:0.##}초 빨라집니다.",
-            _ => "동물의 기본 능력치로 싸웁니다."
+            SkillBuild.Flame => $"예고 공격 적중 시 피해 +{FlameBonus}.",
+            SkillBuild.Tide => $"피격 후 2초 안에 반격 적중 시 HP {TideHeal} 회복.",
+            SkillBuild.Lightning => $"{ChargeDistance}m 이동 후 적중 시 다음 공격이 0.36초 빨라집니다.",
+            SkillBuild.Pyromancer => $"화염탄 적중 시 피해 {FireImpact}. 이어서 화상이 {BurnDamage}씩 {BurnPulses}회 적용됩니다.",
+            SkillBuild.FireField => $"적 위치에 반경 {FieldRadius}m 불장판. 안에 있는 적에게 {FieldDamage}씩 최대 {ZonePulses}회.",
+            SkillBuild.Frost => $"서리창 적중 시 피해 {FrostDamage}. 2.4초간 적 이동 속도 35% 감소.",
+            SkillBuild.Grove => $"발밑에 반경 {GroveRadius}m 치유 지대. 안에 머무르면 HP {GroveHeal}씩 최대 {ZonePulses}회 회복.",
+            SkillBuild.Knight => $"2초간 받는 피해 60% 감소. 첫 방어 후 3초 내 다음 검격 피해 +{CounterBonus}.",
+            _ => "동물의 기본 공격과 이동 능력을 사용합니다."
         };
-
         public static bool Ready(Seat seat, int tick) => seat.skill switch {
             SkillBuild.Flame => true,
             SkillBuild.Tide => seat.lastImpactTick >= 0 && seat.lastImpactTick >= seat.lastSkillTick &&
                 tick - seat.lastImpactTick <= TideWindow,
             SkillBuild.Lightning => seat.travelled - seat.lastDischargeDistance >= ChargeDistance,
-            _ => false
+            _ => Active(seat.skill) && tick >= seat.job.nextCast
         };
-
         public static string Example(SkillBuild build) => build switch {
             SkillBuild.Flame => "붙어서 방향을 고정하고 예고 공격해",
             SkillBuild.Tide => "가만히 기다리다가 한 대 맞으면 반격해",
             SkillBuild.Lightning => "상대를 왼쪽으로 돌다가 충전되면 붙어서 때려",
+            SkillBuild.Pyromancer => "4m를 유지하며 화염탄을 던져",
+            SkillBuild.FireField => "오는 길에 불장판을 깔고 오른쪽으로 돌아",
+            SkillBuild.Frost => "서리창을 던지고 재사용을 기다리는 동안 거리를 벌려",
+            SkillBuild.Grove => "붙어서 싸우고 체력이 70% 아래면 치유 지대를 깔고 그 안에서 싸워",
+            SkillBuild.Knight => "다가오는 적이 2m 안에 들어오면 방패를 들고 붙어서 검으로 반격해",
             _ => "붙어서 공격해"
         };
-
         public static string Status(Seat seat, int tick)
         {
-            if (seat.skill == SkillBuild.Basic) return "";
-            if (tick - seat.lastSkillTick <= 25)
-                return seat.skill == SkillBuild.Tide ? $"회복 +{seat.lastHeal}" : "발동!";
-            if (seat.skill == SkillBuild.Lightning && !Ready(seat, tick))
-                return $"{Mathf.Max(0, seat.travelled - seat.lastDischargeDistance):0.0}/{ChargeDistance}m";
-            return Ready(seat,tick) ? "준비" : "피격 대기";
+            string status = "";
+            if (Active(seat.skill))
+            {
+                if (seat.job.counterUntil > tick) status = "반격 준비";
+                else if (seat.job.guardUntil > tick) status = "방패 방어";
+                else if (seat.skill == SkillBuild.Grove && seat.job.healTick >= 0 && tick - seat.job.healTick < 25)
+                    status = $"회복 +{seat.lastHeal}";
+                else status = Ready(seat, tick) ? "준비" : $"재사용 {(seat.job.nextCast - tick) / (float)MatchController.Hz:0.0}초";
+            }
+            else if (seat.skill != SkillBuild.Basic)
+            {
+                if (tick - seat.lastSkillTick <= 25) status = seat.skill == SkillBuild.Tide ? $"회복 +{seat.lastHeal}" : "발동!";
+                else if (seat.skill == SkillBuild.Lightning && !Ready(seat, tick))
+                    status = $"{Mathf.Max(0, seat.travelled - seat.lastDischargeDistance):0.0}/{ChargeDistance}m";
+                else status = Ready(seat,tick) ? "준비" : "피격 대기";
+            }
+            if (seat.job.burnLeft > 0) status += "  ·  화상";
+            if (seat.job.slowUntil > tick) status += "  ·  둔화";
+            return status;
         }
     }
 }

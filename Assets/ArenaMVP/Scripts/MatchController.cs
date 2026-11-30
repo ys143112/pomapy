@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Pomapy
@@ -14,6 +15,9 @@ namespace Pomapy
         public int lastSkillTick = -1000, skillUses, lastHeal;
         public float lastDischargeDistance;
         public int hp, maxHp, nextAttack, recentUntil, chances = 2, revision, rule;
+        public JobState job = new JobState();
+        public int lastMeleeTick = -1000;
+        public float meleeTargetX, meleeTargetZ;
         public int lastDamageTaken, windupUntil = -1, lastMiss = -1000;
         public int lastImpactTick = -1;
         public float impactX, impactZ;
@@ -27,7 +31,7 @@ namespace Pomapy
         public bool ready, pending, valid;
         public string text = "", active = "", preview = "", error = "", action = "대기", selected = "", comparison = "";
 
-        public int TicksSinceStrike(int tick) => recentUntil == 0 ? int.MaxValue : tick - recentUntil + MatchController.HitWindow + 1;
+        public int TicksSinceStrike(int tick) => tick - lastMeleeTick;
     }
 
     [Serializable]
@@ -40,12 +44,13 @@ namespace Pomapy
         public string result = "";
     }
 
-    public sealed class MatchController
+    public sealed partial class MatchController
     {
-        public const int Hz = 50, Limit = 1500, HitWindow = 25;
+        public const int Hz = 50, Limit = 90 * Hz, HitWindow = 25;
         public MatchState State { get; private set; }
         public readonly FighterBuild[] Builds = new FighterBuild[2];
         readonly FighterDefinition[] animals;
+        readonly List<(int player, int damage, string source)> impacts = new List<(int, int, string)>(6);
         readonly Strategy[] draft = new Strategy[2], active = new Strategy[2];
         public const int WindupTicks = 15;
         public const float AimHalfAngle = 15f;
@@ -70,6 +75,7 @@ namespace Pomapy
 
         public void Reset()
         {
+            impacts.Clear();
             State = new MatchState { matchId = Guid.NewGuid().ToString("N"), seats = new Seat[2] };
             for (int p = 0; p < 2; p++)
             {
@@ -230,10 +236,16 @@ namespace Pomapy
             var b = Builds[p];
             bool attackReady = State.combatTick >= s.nextAttack;
             bool canAttack = distance <= b.range + .00001f && attackReady;
+            var enemy = State.seats[1-p];
             var observation = new Strategy.Observation {
                 hpRatio = (double)s.hp / s.maxHp, distance = distance, tick = State.combatTick,
                 recentHit = State.combatTick < s.recentUntil, attackReady = attackReady,
                 skillReady = SkillBuilds.Ready(s, State.combatTick),
+                inSkillRange = SkillBuilds.InRange(s.skill, distance),
+                inEnemyFire = InsideZone(enemy, s, SkillBuild.FireField),
+                incomingBolt = SkillBuilds.Projectile(enemy.skill) && enemy.lastSkillTick >= 0 && enemy.job.endFlight < 0,
+                inOwnGrove = InsideZone(s, s, SkillBuild.Grove),
+                counterReady = s.job.counterUntil > State.combatTick,
                 enemyClosing = State.seats[1-p].closing, enemyWindingUp = State.seats[1-p].windupUntil >= State.combatTick
             };
             Strategy.Intent intent = null;
@@ -247,7 +259,8 @@ namespace Pomapy
             }
             else selected = active[p].Select(observation.hpRatio,distance,observation.recentHit,out rule,attackReady);
             bool striking = selected == Move.BasicAttack || selected == Move.AimedStrike;
-            var actual = !Strategy.Permitted(selected,b) || s.windupUntil >= 0 || (striking && !canAttack) ||
+            var actual = !Strategy.Permitted(selected,b) || s.windupUntil >= 0 || s.job.castUntil > State.combatTick || (striking && !canAttack) ||
+                (selected == Move.UseSkill && !(observation.skillReady && observation.inSkillRange)) ||
                 (selected == Move.Approach && distance <= b.range) ? Move.Wait : selected;
             return new Decision { selected = selected, actual = actual, rule = rule, intent = intent };
         }
@@ -306,18 +319,20 @@ namespace Pomapy
             var start = new Vector2(s.x, s.z);
             s.stepX = s.stepZ = 0;
             Vector2 end;
+            float speedScale = State.combatTick < s.job.slowUntil ? SkillBuilds.FrostSpeed : 1f;
+            float chase = b.approach * speedScale, retreat = b.retreat * speedScale;
             if (d.intent != null && d.intent.band && d.actual != Move.Wait && d.actual != Move.BasicAttack)
             {
                 // Share one speed budget between radius correction and orbiting.
                 float error = distance - Mathf.Clamp(distance,d.intent.min,d.intent.max);
-                float speed = error < 0 ? b.retreat : b.approach;
+                float speed = error < 0 ? retreat : chase;
                 float radial = Mathf.Clamp(error,-speed / Hz,speed / Hz);
                 if (radial > 0) radial = Mathf.Min(radial, Mathf.Max(0,distance-b.range));
                 if (IsStrafe(d.actual))
                 {
-                    radial = Mathf.Clamp(radial,-.8f*b.retreat/Hz,.8f*b.approach/Hz);
+                    radial = Mathf.Clamp(radial,-.8f*retreat/Hz,.8f*chase/Hz);
                     float fraction = speed > 0 ? radial * Hz / speed : 0;
-                    float lateral = b.approach / Hz * Mathf.Sqrt(Mathf.Max(0,1-fraction*fraction));
+                    float lateral = chase / Hz * Mathf.Sqrt(Mathf.Max(0,1-fraction*fraction));
                     end = StrafePosition(start + toward*radial,opponent,toward,d.actual,other,lateral);
                 }
                 else if (radial < 0) end = RetreatPosition(p,start,-toward,opponent,-radial);
@@ -326,11 +341,11 @@ namespace Pomapy
             else if (d.actual == Move.Approach)
             {
                 float gap = Mathf.Max(0, distance - b.range);
-                float step = Mathf.Min(b.approach / Hz, other == Move.Approach ? gap * 0.5f : gap);
+                float step = Mathf.Min(chase / Hz, other == Move.Approach ? gap * 0.5f : gap);
                 end = InsideCourt(start + toward * step);
             }
-            else if (d.actual == Move.Retreat) end = RetreatPosition(p, start, -toward, opponent, b.retreat / Hz);
-            else if (IsStrafe(d.actual)) end = StrafePosition(start, opponent, toward, d.actual, other, b.approach / Hz);
+            else if (d.actual == Move.Retreat) end = RetreatPosition(p, start, -toward, opponent, retreat / Hz);
+            else if (IsStrafe(d.actual)) end = StrafePosition(start, opponent, toward, d.actual, other, chase / Hz);
             else return;
             if (end == start) d.actual = Move.Wait;
             var displacement = end - start;
@@ -382,17 +397,26 @@ namespace Pomapy
             b.closing = Vector2.Distance(new Vector2(b.x,b.z),startA) < distance - .001f;
             ApplyAction(0, da, distance, after);
             ApplyAction(1, db, distance, after);
+            if (da.actual == Move.UseSkill) Cast(0, startA, startB);
+            if (db.actual == Move.UseSkill) Cast(1, startB, startA);
             bool hitA = ResolveStrike(0,da.actual,direction);
             bool hitB = ResolveStrike(1,db.actual,-direction);
             // Read both triggers before either impact updates the counterattack window.
             bool skillA = hitA && TriggersSkill(a, da.actual);
             bool skillB = hitB && TriggersSkill(b, db.actual);
-            if (hitA) ApplyHit(0, da.actual != Move.BasicAttack, skillA);
-            if (hitB) ApplyHit(1, db.actual != Move.BasicAttack, skillB);
+            bool counterA = hitA && a.job.counterUntil > State.combatTick;
+            bool counterB = hitB && b.job.counterUntil > State.combatTick;
+            if (hitA) ApplyHit(0, da.actual != Move.BasicAttack, skillA, counterA);
+            if (hitB) ApplyHit(1, db.actual != Move.BasicAttack, skillB, counterB);
             if (skillA) ApplySkill(0);
             if (skillB) ApplySkill(1);
-            if (hitA) RecordHit(0);
-            if (hitB) RecordHit(1);
+            AdvanceJobs(0);
+            AdvanceJobs(1);
+            HealGrove(0);
+            HealGrove(1);
+            foreach (var impact in impacts)
+                Record("Hit",impact.player,new { impact.source, impact.damage, hpA = a.hp, hpB = b.hp });
+            impacts.Clear();
             State.combatTick++;
             if (a.hp == 0 && b.hp == 0) State.result = "무승부 · 동시 탈락";
             else if (a.hp == 0) State.result = Victory(1, 0);
@@ -448,7 +472,7 @@ namespace Pomapy
         }
 
         bool TriggersSkill(Seat seat, Move resolvedMove) =>
-            SkillBuilds.Ready(seat, State.combatTick) && (seat.skill != SkillBuild.Flame || resolvedMove != Move.BasicAttack);
+            !SkillBuilds.Active(seat.skill) && SkillBuilds.Ready(seat, State.combatTick) && (seat.skill != SkillBuild.Flame || resolvedMove != Move.BasicAttack);
 
         void ApplySkill(int p)
         {
@@ -458,6 +482,7 @@ namespace Pomapy
                 if (seat.hp == 0) return;
                 seat.lastHeal = Math.Min(SkillBuilds.TideHeal, seat.maxHp - seat.hp);
                 seat.hp += seat.lastHeal;
+                if (seat.lastHeal > 0) seat.job.healTick = State.combatTick;
             }
             if (seat.skill == SkillBuild.Lightning)
             {
@@ -469,36 +494,56 @@ namespace Pomapy
             Record("SkillTriggered", p, new { build = seat.skill.ToString(), seat.skillUses, seat.lastHeal, seat.nextAttack });
         }
 
-        void ApplyHit(int p, bool aimed, bool skill)
+        void ApplyHit(int p, bool aimed, bool skill, bool counter)
         {
-            State.seats[p].recentUntil = State.combatTick + HitWindow + 1;
+            var attacker = State.seats[p];
+            var target = State.seats[1-p];
+            attacker.lastMeleeTick = State.combatTick;
+            attacker.meleeTargetX = target.x;
+            attacker.meleeTargetZ = target.z;
+            int bonus = skill && attacker.skill == SkillBuild.Flame ? SkillBuilds.FlameBonus : 0;
+            if (counter)
+            {
+                attacker.job.counterUntil = 0;
+                bonus += SkillBuilds.CounterBonus;
+                Record("SwordCounter", p, new { bonus });
+            }
+            DealDamage(p, Builds[p].damage + bonus, aimed, "Melee");
+        }
+
+        void DealDamage(int p, int amount, bool aimed, string source)
+        {
+            var target = State.seats[1-p];
+            if (amount <= 0 || target.hp <= 0) return;
+            int tick = State.combatTick;
+            if (InsideGuard(target))
+            {
+                int reduced = Mathf.CeilToInt(amount * SkillBuilds.GuardMultiplier);
+                if (target.job.blockTick < target.lastSkillTick)
+                    target.job.counterUntil = tick + SkillBuilds.CounterWindow + 1;
+                target.job.blockTick = tick;
+                Record("ShieldBlock", 1-p, new { prevented = amount - reduced, source });
+                amount = reduced;
+            }
+            int damage = Math.Min(target.hp, amount);
+            target.lastDamageTaken = target.lastImpactTick == tick ? target.lastDamageTaken + damage : damage;
+            target.hp -= damage;
+            target.lastImpactTick = tick;
+            target.impactX = target.x;
+            target.impactZ = target.z;
+            target.aimedImpact = aimed;
+            State.seats[p].recentUntil = tick + HitWindow + 1;
             memory[p].hits++;
             memory[1-p].taken++;
-            var target = State.seats[1-p];
-            int bonus = skill && State.seats[p].skill == SkillBuild.Flame ? SkillBuilds.FlameBonus : 0;
-            TakeHit(target, Builds[p].damage + bonus);
-            if (target.lastDamageTaken > 0)
-            {
-                target.lastImpactTick = State.combatTick;
-                target.impactX = target.x;
-                target.impactZ = target.z;
-                target.aimedImpact = aimed;
-            }
-        }
-        void RecordHit(int p) => Record("Hit",p,new { damage = State.seats[1-p].lastDamageTaken, hpA = State.seats[0].hp, hpB = State.seats[1].hp });
-
-        static void TakeHit(Seat target, int damage)
-        {
-            target.lastDamageTaken = Math.Min(target.hp, damage);
-            target.hp -= target.lastDamageTaken;
+            if (log != null) impacts.Add((p, damage, source));
         }
 
         void ApplyAction(int p, Decision d, float distance, float after)
         {
             var s = State.seats[p];
             s.actualMove = d.actual;
-            s.selected = Strategy.Label(d.selected);
-            s.action = Strategy.Label(d.actual);
+            s.selected = d.selected == Move.UseSkill ? SkillBuilds.ActionLabel(s.skill) : Strategy.Label(d.selected);
+            s.action = d.actual == Move.UseSkill ? SkillBuilds.ActionLabel(s.skill) : Strategy.Label(d.actual);
             s.rule = d.rule;
             if (d.actual == Move.BasicAttack)
                 s.nextAttack = State.combatTick + Builds[p].interval;

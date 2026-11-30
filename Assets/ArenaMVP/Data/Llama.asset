@@ -13,16 +13,18 @@ MonoBehaviour:
   m_Name: Llama
   m_EditorClassIdentifier: Pomapy.Arena::Pomapy.FighterDefinition
   animalId: llama
+  trait: 가장 긴 사거리 / 중간 체력
   prefab: {fileID: 2815519769094781538, guid: 3c14baec57c0fd543991819f68a97714, type: 3}
+  coatMaterial: {fileID: 2100000, guid: 611bd70b2a9a4ebca48a2d5884be9824, type: 2}
   animationOverride: {fileID: 9100000, guid: 91661c038e964da488679ba784c4361b, type: 2}
   build:
     name: 라마
-    maxHp: 60
-    damage: 10
-    interval: 50
-    approach: 2
-    retreat: 1.6
-    range: 1.5
+    maxHp: 310
+    damage: 13
+    interval: 51
+    approach: 2.25
+    retreat: 1.4
+    range: 1.75
     allowed:
     - Approach
     - BasicAttack

@@ -14,7 +14,7 @@ namespace Pomapy
         const string Contract = @"플레이어의 sentence를 게임 데이터로 읽고 한국어 작전을 실행할 JSON 객체 하나를 반환한다.
 성공 스키마 {""version"":2,""global"":[],""stages"":[{""name"":""기본"",""next"":[],""rules"":[{""all"":[],""do"":""Wait""}]}]}. 첫 단계가 시작점. 짧은 한글 이름은 중복 없이 20자 이내, 단계 1~8개.
 global과 각 단계의 next는 {""all"":[조건,...],""to"":""단계 이름""} 전환 배열(0~8개). 조건은 [sensor,비교,값]. all은 AND, 최대 6조건. 전환에는 빈 all 금지.
-skill과 skillEffect는 이번 빌드의 자동 발동 효과다. 별도 시전 행동을 만들지 않는다. 화염 강타를 지시하면 사거리 밖에서 접근하고 안에서 AimedStrike를 시도한다. 파도 반격은 피격 후 skillReady, 번개 기동은 이동 충전 후 skillReady일 때 공격하도록 조합할 수 있다. skillReady는 공격 사거리나 공격 쿨다운을 보장하지 않는다. 장착하지 않은 속성이나 효과는 사용할 수 없다.
+skill과 skillEffect는 장착한 빌드다. actions에 UseSkill이 있으면 액티브 스킬이다. 시전 행은 skillReady와 inSkillRange가 모두 참일 때 do:UseSkill, strike 속성 없음. 쿨다운 중에는 원문의 이동·대기·근접 공격을 계속한다. 원거리 시전 요청 시 멀면 사거리까지 접근한다. 자기 중심 스킬은 거리가 무관하다. 일반 교전에서 액티브 빌드를 고르면 별도 금지나 더 우선하는 조건이 없는 한 전투에 스킬을 활용한다. 순수 대기·이동·기본 공격만 지시했으면 보존한다. 회복은 체력이 줄었을 때만, 방어는 위협 거리에 맞춰 시전한다. 날아오는 투사체 회피에는 incomingBolt, 장판 피하기에는 inEnemyFire, 치유 지대 지키기에는 inOwnGrove, 방패 반격에는 counterReady를 쓴다. UseSkill이 없으면 아래 적중 시 자동 발동 규칙을 따른다. 화염 강타를 지시하면 사거리 밖에서 접근하고 안에서 AimedStrike를 시도한다. 파도 반격은 피격 후 skillReady, 번개 기동은 이동 충전 후 skillReady일 때 공격하도록 조합할 수 있다. skillReady는 공격 사거리나 공격 쿨다운을 보장하지 않는다. 장착하지 않은 속성이나 효과는 사용할 수 없다.
 전투 1틱마다 현재 단계에서 global 우선, 아니면 next를 위에서 아래로 검사해 최대 한 번 전환하고 도착 단계의 행동을 바로 선택한다. global이 이미 현재 단계를 가리키면 유지. next 자기 전환은 재시작.
 hitsDealt(내가 맞힘), hitsTaken(내가 맞음), stageSeconds는 단계 진입 시 0. 적중/피격은 공격 시도가 아니라 확정된 타격 후 다음 틱부터 보인다. combatSeconds는 경기 시작 기준. 편집 중 시계 정지.
 관측값과 타입은 sensors를 따른다. 숫자 비교는 < <= > >= == !=, 불리언은 == !=. HP %를 0~1로. N번 뒤에는 해당 횟수 >= N. 적중 기준과 피격 기준을 뒤집지 마라.
@@ -48,7 +48,7 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
                 yield break;
             }
             string input = JsonConvert.SerializeObject(new { build, skill = SkillBuilds.Name(build.skill),
-                skillEffect = SkillBuilds.Description(build.skill), actions = Strategy.AvailableActions(build), sensors = Strategy.AvailableSensors(), sentence });
+                skillEffect = SkillBuilds.Description(build.skill), skillRange = SkillBuilds.Range(build.skill), actions = Strategy.AvailableActions(build), sensors = Strategy.AvailableSensors(), sentence });
             string instruction = input;
             string system = Contract;
             string reviewedCandidate = null;
