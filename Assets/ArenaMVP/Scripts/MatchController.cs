@@ -4,14 +4,23 @@ using UnityEngine;
 
 namespace Pomapy
 {
-    public enum Phase { InitialInput, Fighting, Editing, Finished }
+    public enum Phase { InitialInput, Fighting, Editing, Finished, AnimalSelection }
 
     [Serializable]
     public class Seat
     {
+        public string animalId, animalName;
+        public SkillBuild skill;
+        public int lastSkillTick = -1000, skillUses, lastHeal;
+        public float lastDischargeDistance;
         public int hp, maxHp, nextAttack, recentUntil, chances = 2, revision, rule;
         public int lastDamageTaken, windupUntil = -1, lastMiss = -1000;
-        public float aimX, aimZ;
+        public int lastImpactTick = -1;
+        public float impactX, impactZ;
+        public bool aimedImpact;
+        public float aimX, aimZ, strikeX, strikeZ;
+        public Move actualMove;
+        public float stepX, stepZ, travelled;
         public bool closing;
         public string stage = "", stageReason = "";
         public float x, z;
@@ -35,17 +44,26 @@ namespace Pomapy
     {
         public const int Hz = 50, Limit = 1500, HitWindow = 25;
         public MatchState State { get; private set; }
-        public readonly FighterBuild[] Builds;
+        public readonly FighterBuild[] Builds = new FighterBuild[2];
+        readonly FighterDefinition[] animals;
         readonly Strategy[] draft = new Strategy[2], active = new Strategy[2];
         public const int WindupTicks = 15;
-        const float AimHalfAngle = 15f;
+        public const float AimHalfAngle = 15f;
         readonly Strategy.Memory[] memory = new Strategy.Memory[2];
         readonly Vector2[] wallHeading = new Vector2[2];
         readonly Action<MatchState,string,int,object> log;
 
         public MatchController(FighterBuild a, FighterBuild b, Action<MatchState,string,int,object> logger = null)
         {
-            Builds = new[] { a.Copy(), b.Copy() };
+            Builds[0] = a.Copy();
+            Builds[1] = b.Copy();
+            log = logger;
+            Reset();
+        }
+
+        public MatchController(FighterDefinition[] animals, Action<MatchState,string,int,object> logger)
+        {
+            this.animals = animals;
             log = logger;
             Reset();
         }
@@ -55,12 +73,56 @@ namespace Pomapy
             State = new MatchState { matchId = Guid.NewGuid().ToString("N"), seats = new Seat[2] };
             for (int p = 0; p < 2; p++)
             {
-                State.seats[p] = new Seat { hp = Builds[p].maxHp, maxHp = Builds[p].maxHp, x = p == 0 ? -3 : 3 };
+                var seat = State.seats[p] = new Seat { x = p == 0 ? -3 : 3 };
+                if (animals != null) SetAnimal(p, animals[p]);
+                else
+                {
+                    seat.animalName = Builds[p].name;
+                    seat.skill = Builds[p].skill;
+                    seat.hp = seat.maxHp = Builds[p].maxHp;
+                }
                 draft[p] = active[p] = null;
                 memory[p] = new Strategy.Memory();
                 wallHeading[p] = Vector2.zero;
             }
-            Record("MatchStarted", -1, new { builds = Builds });
+            if (animals != null) State.phase = Phase.AnimalSelection;
+            Record("MatchStarted", -1, new { State.phase, builds = Builds });
+        }
+
+        void SetAnimal(int p, FighterDefinition animal)
+        {
+            var seat = State.seats[p];
+            Builds[p] = animal.build.Copy();
+            Builds[p].skill = seat.skill;
+            seat.animalId = animal.animalId;
+            seat.animalName = animal.build.name;
+            seat.hp = seat.maxHp = Builds[p].maxHp;
+        }
+
+        public void ChooseAnimal(int p, string id)
+        {
+            if (State.phase != Phase.AnimalSelection || State.seats[p].ready) return;
+            var animal = Array.Find(animals, entry => entry.animalId == id);
+            if (animal != null) SetAnimal(p, animal);
+        }
+
+        public void ChooseBuild(int p, SkillBuild choice)
+        {
+            if (State.phase != Phase.AnimalSelection || State.seats[p].ready ||
+                !Enum.IsDefined(typeof(SkillBuild), choice)) return;
+            State.seats[p].skill = Builds[p].skill = choice;
+        }
+
+        public void LockAnimal(int p, string id, SkillBuild choice = SkillBuild.Basic)
+        {
+            var seat = State.seats[p];
+            if (State.phase != Phase.AnimalSelection || seat.ready || seat.animalId != id || seat.skill != choice) return;
+            seat.ready = true;
+            Record("AnimalLocked", p, new { seat.animalId, build = Builds[p] });
+            if (!State.seats.All(s => s.ready)) return;
+            foreach (var s in State.seats) s.ready = false;
+            State.phase = Phase.InitialInput;
+            State.phaseId++;
         }
 
         public void Record(string name, int p, object detail) => log?.Invoke(State, name, p, detail);
@@ -171,6 +233,7 @@ namespace Pomapy
             var observation = new Strategy.Observation {
                 hpRatio = (double)s.hp / s.maxHp, distance = distance, tick = State.combatTick,
                 recentHit = State.combatTick < s.recentUntil, attackReady = attackReady,
+                skillReady = SkillBuilds.Ready(s, State.combatTick),
                 enemyClosing = State.seats[1-p].closing, enemyWindingUp = State.seats[1-p].windupUntil >= State.combatTick
             };
             Strategy.Intent intent = null;
@@ -241,6 +304,7 @@ namespace Pomapy
             var b = Builds[p];
             if (d.actual != Move.Retreat) wallHeading[p] = Vector2.zero;
             var start = new Vector2(s.x, s.z);
+            s.stepX = s.stepZ = 0;
             Vector2 end;
             if (d.intent != null && d.intent.band && d.actual != Move.Wait && d.actual != Move.BasicAttack)
             {
@@ -269,6 +333,10 @@ namespace Pomapy
             else if (IsStrafe(d.actual)) end = StrafePosition(start, opponent, toward, d.actual, other, b.approach / Hz);
             else return;
             if (end == start) d.actual = Move.Wait;
+            var displacement = end - start;
+            s.stepX = displacement.x;
+            s.stepZ = displacement.y;
+            s.travelled += displacement.magnitude;
             s.x = end.x;
             s.z = end.y;
         }
@@ -308,22 +376,27 @@ namespace Pomapy
             else
                 MovePair(0, ref da, ref db, startA, startB, direction, distance);
             float after = Vector2.Distance(new Vector2(a.x,a.z), new Vector2(b.x,b.z));
-            if (b.hp == 10 && b.maxHp == 40 && b.comparison == "")
-                b.comparison = $"HP 10/40 · {Strategy.Label(db.actual)} · {distance:0.00} → {after:0.00}m";
+            ObserveLowHealth(a, da.actual, distance, after);
+            ObserveLowHealth(b, db.actual, distance, after);
             a.closing = Vector2.Distance(new Vector2(a.x,a.z),startB) < distance - .001f;
             b.closing = Vector2.Distance(new Vector2(b.x,b.z),startA) < distance - .001f;
             ApplyAction(0, da, distance, after);
             ApplyAction(1, db, distance, after);
             bool hitA = ResolveStrike(0,da.actual,direction);
             bool hitB = ResolveStrike(1,db.actual,-direction);
-            if (hitA) ApplyHit(0);
-            if (hitB) ApplyHit(1);
+            // Read both triggers before either impact updates the counterattack window.
+            bool skillA = hitA && TriggersSkill(a, da.actual);
+            bool skillB = hitB && TriggersSkill(b, db.actual);
+            if (hitA) ApplyHit(0, da.actual != Move.BasicAttack, skillA);
+            if (hitB) ApplyHit(1, db.actual != Move.BasicAttack, skillB);
+            if (skillA) ApplySkill(0);
+            if (skillB) ApplySkill(1);
             if (hitA) RecordHit(0);
             if (hitB) RecordHit(1);
             State.combatTick++;
             if (a.hp == 0 && b.hp == 0) State.result = "무승부 · 동시 탈락";
-            else if (a.hp == 0) State.result = "고양이 승리 · 강아지 탈락";
-            else if (b.hp == 0) State.result = "강아지 승리 · 고양이 탈락";
+            else if (a.hp == 0) State.result = Victory(1, 0);
+            else if (b.hp == 0) State.result = Victory(0, 1);
             else if (State.combatTick >= Limit) State.result = "무승부 · 제한 시간";
             if (State.result != "")
             {
@@ -332,14 +405,30 @@ namespace Pomapy
             }
         }
 
+        static void ObserveLowHealth(Seat seat, Move move, float distance, float after)
+        {
+            if (seat.hp > 0 && seat.hp * 4 <= seat.maxHp && seat.comparison == "")
+                seat.comparison = $"HP {seat.hp}/{seat.maxHp} · {Strategy.Label(move)} · {distance:0.00} → {after:0.00}m";
+        }
+
+        string Victory(int winner, int loser)
+        {
+            var seats = State.seats;
+            string Name(int p) => seats[0].animalName == seats[1].animalName
+                ? $"{(p == 0 ? "A" : "B")} · {seats[p].animalName}" : seats[p].animalName;
+            return $"{Name(winner)} 승리 · {Name(loser)} 탈락";
+        }
+
         bool ResolveStrike(int p, Move move, Vector2 aim)
         {
             var seat = State.seats[p];
-            if (move == Move.BasicAttack) return true;
-            if (move == Move.AimedStrike)
+            if (move == Move.BasicAttack || move == Move.AimedStrike)
             {
                 seat.aimX = aim.x;
                 seat.aimZ = aim.y;
+                seat.strikeX = seat.x;
+                seat.strikeZ = seat.z;
+                if (move == Move.BasicAttack) return true;
                 seat.windupUntil = State.combatTick + WindupTicks;
                 seat.nextAttack = State.combatTick + Builds[p].interval;
                 Record("Windup",p,new { seat.aimX, seat.aimZ, seat.windupUntil });
@@ -358,14 +447,45 @@ namespace Pomapy
             return hit;
         }
 
-        void ApplyHit(int p)
+        bool TriggersSkill(Seat seat, Move resolvedMove) =>
+            SkillBuilds.Ready(seat, State.combatTick) && (seat.skill != SkillBuild.Flame || resolvedMove != Move.BasicAttack);
+
+        void ApplySkill(int p)
+        {
+            var seat = State.seats[p];
+            if (seat.skill == SkillBuild.Tide)
+            {
+                if (seat.hp == 0) return;
+                seat.lastHeal = Math.Min(SkillBuilds.TideHeal, seat.maxHp - seat.hp);
+                seat.hp += seat.lastHeal;
+            }
+            if (seat.skill == SkillBuild.Lightning)
+            {
+                seat.lastDischargeDistance = seat.travelled;
+                seat.nextAttack = Math.Max(State.combatTick + 1, seat.nextAttack - SkillBuilds.LightningRefund);
+            }
+            seat.lastSkillTick = State.combatTick;
+            seat.skillUses++;
+            Record("SkillTriggered", p, new { build = seat.skill.ToString(), seat.skillUses, seat.lastHeal, seat.nextAttack });
+        }
+
+        void ApplyHit(int p, bool aimed, bool skill)
         {
             State.seats[p].recentUntil = State.combatTick + HitWindow + 1;
             memory[p].hits++;
             memory[1-p].taken++;
-            TakeHit(State.seats[1-p],Builds[p].damage);
+            var target = State.seats[1-p];
+            int bonus = skill && State.seats[p].skill == SkillBuild.Flame ? SkillBuilds.FlameBonus : 0;
+            TakeHit(target, Builds[p].damage + bonus);
+            if (target.lastDamageTaken > 0)
+            {
+                target.lastImpactTick = State.combatTick;
+                target.impactX = target.x;
+                target.impactZ = target.z;
+                target.aimedImpact = aimed;
+            }
         }
-        void RecordHit(int p) => Record("Hit",p,new { damage = Builds[p].damage, hpA = State.seats[0].hp, hpB = State.seats[1].hp });
+        void RecordHit(int p) => Record("Hit",p,new { damage = State.seats[1-p].lastDamageTaken, hpA = State.seats[0].hp, hpB = State.seats[1].hp });
 
         static void TakeHit(Seat target, int damage)
         {
@@ -376,6 +496,7 @@ namespace Pomapy
         void ApplyAction(int p, Decision d, float distance, float after)
         {
             var s = State.seats[p];
+            s.actualMove = d.actual;
             s.selected = Strategy.Label(d.selected);
             s.action = Strategy.Label(d.actual);
             s.rule = d.rule;

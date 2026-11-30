@@ -1,0 +1,32 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6c88dcdaed3621c43afa254b5254b132, type: 3}
+  m_Name: Pig
+  m_EditorClassIdentifier: Pomapy.Arena::Pomapy.FighterDefinition
+  animalId: pig
+  prefab: {fileID: 2148279536830104911, guid: 47e43574308e73d43be51f105425e857, type: 3}
+  animationOverride: {fileID: 0}
+  build:
+    name: 돼지
+    maxHp: 60
+    damage: 10
+    interval: 50
+    approach: 2
+    retreat: 1.6
+    range: 1.5
+    allowed:
+    - Approach
+    - BasicAttack
+    - Retreat
+    - StrafeLeft
+    - StrafeRight
+    - AimedStrike

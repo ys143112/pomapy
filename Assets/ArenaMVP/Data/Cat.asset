@@ -12,8 +12,11 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6c88dcdaed3621c43afa254b5254b132, type: 3}
   m_Name: Cat
   m_EditorClassIdentifier: Pomapy.Arena::Pomapy.FighterDefinition
+  animalId: cat
+  prefab: {fileID: 1918568640203918091, guid: 78a5bfa18c0788645b30591059200130, type: 3}
+  animationOverride: {fileID: 0}
   build:
-    name: "\uACE0\uC591\uC774"
+    name: 고양이
     maxHp: 40
     damage: 10
     interval: 50

@@ -27,7 +27,7 @@ namespace Pomapy
         {
             public double hpRatio, distance;
             public int tick;
-            public bool recentHit, attackReady, enemyClosing, enemyWindingUp;
+            public bool recentHit, attackReady, enemyClosing, enemyWindingUp, skillReady;
         }
 
         sealed class Sensor
@@ -53,6 +53,7 @@ namespace Pomapy
             ["hitsDealt"] = new Sensor("이 단계에서 내가 맞힌 횟수", "회", MatchController.Limit, (o,m) => m.hits),
             ["hitsTaken"] = new Sensor("이 단계에서 내가 맞은 횟수", "회", MatchController.Limit, (o,m) => m.taken),
             ["attackReady"] = new Sensor("내 공격 준비 완료", null, 1, (o,m) => o.attackReady ? 1 : 0),
+            ["skillReady"] = new Sensor("선택 빌드의 발동 조건 준비", null, 1, (o,m) => o.skillReady ? 1 : 0),
             ["recentHit"] = new Sensor("최근 0.5초 내 내 적중", null, 1, (o,m) => o.recentHit ? 1 : 0),
             ["enemyClosing"] = new Sensor("직전 틱 상대가 나를 향해 이동", null, 1, (o,m) => o.enemyClosing ? 1 : 0),
             ["enemyWindingUp"] = new Sensor("상대가 예고 공격 준비 중", null, 1, (o,m) => o.enemyWindingUp ? 1 : 0)
@@ -226,7 +227,7 @@ namespace Pomapy
             foreach (double distance in new[]{(double)build.range, Math.Min(Math.Sqrt(208),build.range+3)})
             foreach (bool ready in new[]{true,false})
             {
-                var o = new Observation { hpRatio = hp, distance = distance, attackReady = ready };
+                var o = new Observation { hpRatio = hp, distance = distance, attackReady = ready, skillReady = build.skill == SkillBuild.Flame };
                 var intent = Evaluate(o,new Memory(),out var name,out _);
                 bool canAttack = ready && distance <= build.range;
                 var selected = intent.Choose(distance,canAttack);

@@ -13,6 +13,7 @@ namespace Pomapy
     {
         public string kind, matchId, text;
         public int phaseId, playerId, revision;
+        public SkillBuild skill;
     }
 
     [Serializable]

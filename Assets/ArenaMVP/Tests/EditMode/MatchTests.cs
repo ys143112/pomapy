@@ -11,7 +11,7 @@ public class MatchTests
     static string Low => Press.Replace("\"rules\":[","\"rules\":[{\"all\":[[\"hpRatio\",\"<\",0.3],[\"distance\",\"<\",3]],\"do\":\"Retreat\"},{\"all\":[[\"hpRatio\",\"<\",0.3]],\"do\":\"Wait\"},");
 
     static MatchController Make(int damage=10,Action<MatchState,string,int,object> log=null) =>
-        new MatchController(new FighterBuild{damage=damage},new FighterBuild{maxHp=40,damage=damage},log);
+        new MatchController(new FighterBuild{name="소",damage=damage},new FighterBuild{name="고양이",maxHp=40,damage=damage},log);
     static void Draft(MatchController m,int p,string json,int revision=1)
     {
         Assert.IsTrue(m.BeginDraft(p,revision,"테스트 전략"));
@@ -38,7 +38,7 @@ public class MatchTests
         var m=Make(10,(s,e,p,d)=>{if(e=="MatchEnded")ends++;});
         Start(m);
         for(int i=0;i<1501;i++)m.Step();
-        Assert.AreEqual("강아지 승리 · 고양이 탈락",m.State.result);
+        Assert.AreEqual("소 승리 · 고양이 탈락",m.State.result);
         Assert.AreEqual(20,m.State.seats[0].hp);
         Assert.AreEqual(0,m.State.seats[1].hp);
         Assert.AreEqual(1,ends);

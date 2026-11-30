@@ -13,7 +13,7 @@ namespace Pomapy
 {
     public sealed class MatchRoot : MonoBehaviour
     {
-        public FighterDefinition dog, cat;
+        public FighterDefinition[] animals;
         public BattleView view;
         public int Port { get; private set; } = 7777;
         public int MySeat { get; private set; } = -1;
@@ -76,7 +76,7 @@ namespace Pomapy
 
         void CreateMatch()
         {
-            match = new MatchController(dog.build, cat.build, Record);
+            match = new MatchController(animals, Record);
             State = match.State;
             dirty = true;
         }
@@ -145,6 +145,16 @@ namespace Pomapy
             if (attempt != connectionAttempt) return;
             var f = JsonConvert.DeserializeObject<Frame>(line);
             if (f?.state?.seats?.Length != 2 || f.seat < 0 || f.seat > 1) return;
+            for (int p = 0; p < 2; p++)
+            {
+                string id = f.state.seats[p]?.animalId;
+                if (id != null && (State?.seats[p].animalId == id || Array.Exists(animals, animal => animal.animalId == id))) continue;
+                client?.Dispose();
+                ClientClosed(attempt);
+                connectionAttempt++;
+                Status = "서버와 동물 목록이 다릅니다. 같은 버전의 클라이언트와 서버로 접속하세요.";
+                return;
+            }
             MySeat = f.seat;
             Connected = f.connected;
             bool transition = State?.matchId != f.state.matchId || State.phase != f.state.phase || State.phaseId != f.state.phaseId;
@@ -218,10 +228,10 @@ namespace Pomapy
             snapshotTime = 0;
         }
 
-        public void Send(int player, string kind, int revision = 0, string text = null)
+        public void Send(int player, string kind, int revision = 0, string text = null, SkillBuild skill = SkillBuild.Basic)
         {
             if (State == null || (!Local && MySeat != player)) return;
-            var c = new Command { playerId = player, kind = kind, matchId = State.matchId, phaseId = State.phaseId, revision = revision, text = text };
+            var c = new Command { playerId = player, kind = kind, matchId = State.matchId, phaseId = State.phaseId, revision = revision, text = text, skill = skill };
             if (Local) Handle(c);
             else client?.Send(c);
         }
@@ -232,6 +242,9 @@ namespace Pomapy
             int p = c.playerId;
             switch (c.kind)
             {
+                case "animal": match.ChooseAnimal(p, c.text); break;
+                case "build": match.ChooseBuild(p, c.skill); break;
+                case "lockAnimal": match.LockAnimal(p, c.text, c.skill); break;
                 case "edit": if (match.OpenEdit(p)) accumulator = 0; break;
                 case "keep":
                     if (match.RestoreActive(p, c.revision) && jobs[p] != null) StopCoroutine(jobs[p]);

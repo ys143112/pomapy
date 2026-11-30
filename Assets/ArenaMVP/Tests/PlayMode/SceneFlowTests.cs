@@ -41,6 +41,9 @@ public class SceneFlowTests
         for(int round=0;round<2;round++)
         {
             string first=root.State.matchId;
+            Click("Animals A/동물 확정");
+            Click("Animals B/동물 확정");
+            yield return Until(()=>root.State.phase==Phase.InitialInput);
             foreach(var id in new[]{"A","B"})
             {
                 var field=GameObject.Find(Screen+"Editor "+id+"/Sentence").GetComponent<InputField>();

@@ -6,7 +6,8 @@ namespace Pomapy
     [Serializable]
     public class FighterBuild
     {
-        public string name = "강아지";
+        public string name = "동물";
+        public SkillBuild skill;
         public int maxHp = 60, damage = 10, interval = 50;
         public float approach = 2f, retreat = 1.6f, range = 1.5f;
         public string[] allowed = { "Approach", "BasicAttack", "Retreat", "StrafeLeft", "StrafeRight", "AimedStrike" };
@@ -22,6 +23,9 @@ namespace Pomapy
     [CreateAssetMenu(menuName = "Pomapy/Fighter Definition")]
     public class FighterDefinition : ScriptableObject
     {
+        public string animalId;
+        public GameObject prefab;
+        public RuntimeAnimatorController animationOverride;
         public FighterBuild build = new FighterBuild();
     }
 }
