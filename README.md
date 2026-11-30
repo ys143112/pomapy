@@ -2,6 +2,27 @@
 
 두 플레이어가 각자 동물을 선택한 뒤 문장으로 작전을 지시하는 1:1 자동 전투다. 경기 중 한 사람이 기회를 쓰면 두 화면이 함께 멈춘다. 새 문장의 해석을 확인한 뒤 두 사람이 확정하면 같은 위치·HP·전투 시각에서 재개한다.
 
+## 새 세션과 팀원 인계
+
+**현재 Unity판**은 동물 6종과 스킬 빌드 9종을 지원한다. 두 사람이 동물·빌드를 선택하고 Gemini가 해석한 작전을 확인하면 자동 전투가 시작된다. 수정 요청자의 기회만 차감되며, 양쪽이 확정할 때까지 전투 시계·체력·위치·쿨다운이 멈춘다. 서버가 초당 50번 전투를 계산한다. 추격·선회·후퇴는 동물별 기본 이동 속도를 함께 쓰고, 양쪽이 살아서 90초에 도달하면 무승부다.
+
+### 코드에서 먼저 볼 곳
+
+| 확인할 내용 | 진입점 |
+|---|---|
+| 첫 씬과 전용 서버·클라이언트 빌드 | [Arena_MVP.unity](Assets/ArenaMVP/Scenes/Arena_MVP.unity), [ArenaBuild.cs](Assets/ArenaMVP/Editor/ArenaBuild.cs) |
+| 접속·명령·상태 전송 | [MatchRoot.cs](Assets/ArenaMVP/Scripts/MatchRoot.cs), [ArenaWire.cs](Assets/ArenaMVP/Scripts/ArenaWire.cs). 서버가 양측 좌석과 명령을 확인하고 TCP로 경기 상태를 보낸다. |
+| 자연어에서 실행 가능한 작전으로 | [StrategyCompiler.cs](Assets/ArenaMVP/Scripts/StrategyCompiler.cs), [Strategy.cs](Assets/ArenaMVP/Scripts/Strategy.cs), [TacticalPlan.cs](Assets/ArenaMVP/Scripts/TacticalPlan.cs). 해석 결과를 검증한 뒤 확정된 작전만 적용한다. |
+| 전투 판정과 빌드 | [MatchController.cs](Assets/ArenaMVP/Scripts/MatchController.cs)의 `Step()`, [JobCombat.cs](Assets/ArenaMVP/Scripts/JobCombat.cs), [SkillBuilds.cs](Assets/ArenaMVP/Scripts/SkillBuilds.cs), [동물 데이터](Assets/ArenaMVP/Data). |
+| 체력·동작·3D 연출 | [BattleView.cs](Assets/ArenaMVP/Scripts/BattleView.cs), [AnimalBattlePose.cs](Assets/ArenaMVP/Scripts/AnimalBattlePose.cs), [BattleEffects.cs](Assets/ArenaMVP/Scripts/BattleEffects.cs). 클라이언트는 서버가 보낸 상태를 화면에 그린다. |
+
+### 협업할 때 확인할 것
+
+- **작업 규칙과 기획**은 Figma의 [E3 개발 협업 규칙](https://www.figma.com/design/ST42ytdGJhZlu8GPDf7P3e/?node-id=48-710) → [E2 구현 인계](https://www.figma.com/design/ST42ytdGJhZlu8GPDf7P3e/?node-id=13-43) 순서로 읽는다. 작전 데이터 형식은 [D2 전략 JSON 계약](https://www.figma.com/design/ST42ytdGJhZlu8GPDf7P3e/?node-id=15-250)을 참고한다. 고정 A/B·30초 같은 초기 검수 예시는 현재 코드의 6종·9빌드·90초와 다르므로 검수할 조합과 기대 결과를 먼저 맞춘다.
+- **담당 경계**는 조용필이 전략 해석·검증 및 경기 진행을, 정연수가 전투 계산·이동·전투 화면을 담당한다. 현재 코드는 `Step()`에서 종료까지 확정한다. 전투 결과를 경기 진행 쪽에 넘기는 방식, 작전을 바꿀 때 유지할 상태, 양쪽에 보낼 정보는 [B-3 합의 보드](https://www.figma.com/design/ST42ytdGJhZlu8GPDf7P3e/?node-id=49-2)에서 결정한다.
+- **Git**은 이슈에 작업 목표와 완료 조건을 적고, 최신 `main`에서 `type/short-description` 작업 브랜치를 만든다. 커밋과 PR 제목은 `type(scope): description` 형식을 쓰고, 상대 리뷰 후 Squash Merge한다. 공유 Scene·Prefab·Packages·데이터 계약을 바꾸기 전에 담당자와 작업 범위를 맞춘다.
+- **검수 현황**은 README 하단의 기록을 참고한다. 이전 빌드는 한 PC에서 전용 서버와 테스트 클라이언트 두 개로 실제 Gemini 경기를 완료했다. 현재 Unity판의 최종 인수는 같은 커밋에서 빌드한 Dedicated Server와 서로 다른 Windows PC 두 대로 최초·수정 작전을 실행하고, 정지·재개·결과 화면을 서버 JSONL과 대조하는 단계가 남아 있다.
+
 ## 새 작업 폴더에서 씬 열기
 
 동물 모델, 파티클, 식생에 사용하는 아래 에셋 팩은 각 개발자가 설치한다. 저장소에는 에셋 팩 원본이 포함되지 않는다.
