@@ -255,4 +255,29 @@ public class MatchTests
         for(int i=0;i<100;i++) m.Step();
         Assert.That(cat.x,Is.InRange(2.8999f,3.1001f)); Assert.AreEqual("대기",cat.action);
     }
+
+    [Test] public void InterpretLimitKeepsLastValidDraftAndResetsEachPhase()
+    {
+        var m=Make();int n=MatchController.InterpretsPerPhase;
+        for(int r=1;r<=n;r++) Assert.IsTrue(m.BeginDraft(0,r,"문장"+r));
+        Assert.IsTrue(m.EndDraft(m.State.matchId,m.State.phaseId,0,n,Press,null));
+        Assert.IsFalse(m.BeginDraft(0,n+1,"한 번 더"));
+        var s=m.State.seats[0];
+        Assert.AreEqual(n+1,s.revision);Assert.IsTrue(s.valid);Assert.IsFalse(s.pending);
+        Assert.AreEqual("문장"+n,s.text);Assert.IsNotEmpty(s.error);
+        Assert.IsTrue(m.Confirm(0,n+1));
+        Draft(m,1,Press);Assert.IsTrue(m.Confirm(1,1));
+        Assert.IsTrue(m.OpenEdit(1));
+        Assert.AreEqual(0,m.State.seats[0].interprets);
+        Assert.IsTrue(m.BeginDraft(0,1,"새 단계"));
+    }
+
+    [Test] public void RefusalWhileInterpretingStopsWaiting()
+    {
+        var m=Make();int n=MatchController.InterpretsPerPhase;
+        for(int r=1;r<=n;r++) Assert.IsTrue(m.BeginDraft(0,r,"문장"));
+        Assert.IsFalse(m.BeginDraft(0,n+1,"초과"));
+        Assert.IsFalse(m.State.seats[0].pending);
+        Assert.IsFalse(m.EndDraft(m.State.matchId,m.State.phaseId,0,n,Press,null));
+    }
 }

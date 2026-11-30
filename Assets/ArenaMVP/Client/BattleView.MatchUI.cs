@@ -98,10 +98,15 @@ namespace Pomapy
             var ui = panels[p];
             bool same = ui.field.text.Trim() == f.text;
             bool awaiting = sent[p] > f.revision;
-            ui.field.interactable = !f.ready;
-            foreach (var button in ui.examples) button.interactable = !f.ready;
+            int left = MatchController.InterpretsPerPhase - f.interprets;
+            bool exhausted = left <= 0 && !f.pending && !awaiting;
+            // Out of interpretations: put the last interpreted sentence back so its draft stays confirmable.
+            if (exhausted && !same) { ui.field.text = f.text; same = true; }
+            ui.field.interactable = !f.ready && !exhausted;
+            foreach (var button in ui.examples) button.interactable = !f.ready && !exhausted;
             if (ui.keep) ui.keep.interactable = !f.ready && !awaiting;
-            ui.interpret.interactable = !f.ready && !awaiting && (!same || !f.pending) && !string.IsNullOrWhiteSpace(ui.field.text);
+            ui.interpret.interactable = !f.ready && !awaiting && !exhausted && (!same || !f.pending) && !string.IsNullOrWhiteSpace(ui.field.text);
+            Caption(ui.interpret,exhausted ? "해석 횟수 소진" : $"작전 해석  ·  남은 {Math.Max(0,left)}회");
             ui.confirm.interactable = !f.ready && same && !awaiting && f.valid && !f.pending;
             string preview = awaiting || (same && f.pending) ? "작전을 해석하고 있습니다…" :
                 !same ? "작전 해석을 누르면 예상 행동을 확인할 수 있습니다." :

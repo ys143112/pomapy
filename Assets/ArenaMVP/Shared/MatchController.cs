@@ -14,7 +14,7 @@ namespace Pomapy
         public SkillBuild skill;
         public int lastSkillTick = -1000, skillUses, lastHeal;
         public float lastDischargeDistance;
-        public int hp, maxHp, nextAttack, recentUntil, chances = 2, revision, rule;
+        public int hp, maxHp, nextAttack, recentUntil, chances = 2, revision, rule, interprets;
         public JobState job = new JobState();
         public int lastMeleeTick = -1000;
         public float meleeTargetX, meleeTargetZ;
@@ -126,7 +126,7 @@ namespace Pomapy
             seat.ready = true;
             Record("AnimalLocked", p, new { seat.animalId, build = Builds[p] });
             if (!State.seats.All(s => s.ready)) return;
-            foreach (var s in State.seats) s.ready = false;
+            foreach (var s in State.seats) { s.ready = false; s.interprets = 0; }
             State.phase = Phase.InitialInput;
             State.phaseId++;
         }
@@ -147,7 +147,7 @@ namespace Pomapy
                 var s = State.seats[i];
                 s.ready = s.pending = false;
                 s.valid = true;
-                s.revision = 0;
+                s.revision = s.interprets = 0;
                 s.error = "";
                 s.text = s.active;
                 draft[i] = active[i];
@@ -161,7 +161,17 @@ namespace Pomapy
         {
             var s = State.seats[p];
             if (!Input || s.ready || revision <= s.revision || string.IsNullOrWhiteSpace(text) || text.Length > 300) return false;
+            // Answer a refused request through the revision so the client stops waiting,
+            // but keep the last validated draft: InitialInput has no other way to confirm.
             s.revision = revision;
+            if (!InterpretAllowed(s))
+            {
+                s.pending = false; // an answer still in flight now carries a stale revision
+                s.error = "이번 단계의 작전 해석 횟수를 모두 사용했습니다.";
+                Record("InterpretLimited", p, new { draftRevision = revision, s.interprets });
+                return false;
+            }
+            s.interprets++;
             s.text = text;
             s.pending = true;
             s.valid = false;
@@ -170,6 +180,11 @@ namespace Pomapy
             Record("InterpretRequested", p, new { draftRevision = revision, text });
             return true;
         }
+
+        // Each accepted interpret costs up to three model calls; the client cannot be trusted to throttle itself.
+        // shortcut: a fixed count per phase, so a model outage can exhaust it before any draft validates; add a wall-clock cooldown if that shows up in playtests.
+        public const int InterpretsPerPhase = 5;
+        static bool InterpretAllowed(Seat s) => s.interprets < InterpretsPerPhase;
 
         public bool RestoreActive(int p, int revision)
         {
