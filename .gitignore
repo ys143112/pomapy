@@ -116,3 +116,13 @@ InitTestScene*.unity*
 
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
+
+# Third-party Unity Asset Store packs installed locally
+/Assets/Cartoon Animal Pack 01/
+/Assets/Cartoon Animal Pack 01.meta
+/Assets/NamuFX/
+/Assets/NamuFX.meta
+/Assets/Polygonal Particles/
+/Assets/Polygonal Particles.meta
+/Assets/SimpleNaturePack/
+/Assets/SimpleNaturePack.meta
