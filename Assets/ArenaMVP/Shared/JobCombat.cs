@@ -57,10 +57,10 @@ namespace Pomapy
             if (s.lastSkillTick >= 0 && SkillBuilds.Projectile(s.skill) && s.job.endFlight < 0)
                 AdvanceBolt(p, s, target);
             if (PulseDue(s, target, SkillBuild.FireField))
-                DealDamage(p, SkillBuilds.FieldDamage, false, "FireField");
+                DealDamage(p, SkillBuilds.FieldDamage, false, DamageSource.FireField);
             if (target.job.burnLeft > 0 && State.combatTick >= target.job.nextBurn)
             {
-                DealDamage(p, SkillBuilds.BurnDamage, false, "Burn");
+                DealDamage(p, SkillBuilds.BurnDamage, false, DamageSource.Burn);
                 target.job.burnLeft--;
                 target.job.nextBurn += SkillBuilds.BurnPeriod;
             }
@@ -93,13 +93,13 @@ namespace Pomapy
             if (s.skill == SkillBuild.Frost)
             {
                 target.job.slowUntil = tick + SkillBuilds.SlowTicks + 1;
-                DealDamage(p, SkillBuilds.FrostDamage, false, "Frost");
+                DealDamage(p, SkillBuilds.FrostDamage, false, DamageSource.Frost);
             }
             else
             {
                 target.job.burnLeft = SkillBuilds.BurnPulses;
                 target.job.nextBurn = tick + SkillBuilds.BurnPeriod;
-                DealDamage(p, SkillBuilds.FireImpact, false, "Fireball");
+                DealDamage(p, SkillBuilds.FireImpact, false, DamageSource.Fireball);
             }
         }
 
