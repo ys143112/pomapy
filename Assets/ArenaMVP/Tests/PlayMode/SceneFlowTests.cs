@@ -12,7 +12,7 @@ public class SceneFlowTests
 {
     const string Press = @"{""version"":2,""global"":[],""stages"":[{""name"":""교전"",""next"":[],""rules"":[{""all"":[],""do"":""Approach"",""strike"":true}]}]}";
     const string Screen = "Canvas/HUD/Screen/";
-    static IEnumerator Compile(string text,FighterBuild build,Action<string,string> done)
+    static IEnumerator Compile(string text,FighterBuild build,Action<string,string> done,Func<bool> cancelled)
     {
         yield return null;
         done(Press,null);

@@ -25,9 +25,10 @@ namespace Pomapy
         MatchController match;
         readonly ArenaWire[] peers = new ArenaWire[2];
         readonly ConcurrentQueue<Action> inbox = new ConcurrentQueue<Action>();
-        readonly Coroutine[] jobs = new Coroutine[2];
+        // Bumping a seat's id cancels its running interpret job.
+        readonly int[] jobIds = new int[2];
 #if UNITY_EDITOR
-        [NonSerialized] public Func<string,FighterBuild,Action<string,string>,IEnumerator> editorCompiler = StrategyCompiler.Interpret;
+        [NonSerialized] public Func<string,FighterBuild,Action<string,string>,Func<bool>,IEnumerator> editorCompiler = StrategyCompiler.Interpret;
 #endif
         TcpListener listener;
         ArenaWire client;
@@ -247,7 +248,7 @@ namespace Pomapy
                 case "lockAnimal": match.LockAnimal(p, c.text, c.skill); break;
                 case "edit": if (match.OpenEdit(p)) accumulator = 0; break;
                 case "keep":
-                    if (match.RestoreActive(p, c.revision) && jobs[p] != null) StopCoroutine(jobs[p]);
+                    if (match.RestoreActive(p, c.revision)) jobIds[p]++;
                     break;
                 case "confirm": if (match.Confirm(p, c.revision) && State.phase == Phase.Fighting) accumulator = 0; break;
                 case "restart": if (State.phase == Phase.Finished) NewMatch(); break;
@@ -255,16 +256,17 @@ namespace Pomapy
                 case "interpret":
                     if (match.BeginDraft(p, c.revision, c.text))
                     {
-                        if (jobs[p] != null) StopCoroutine(jobs[p]);
+                        int job = ++jobIds[p];
+                        Func<bool> cancelled = () => jobIds[p] != job;
                         match.Record("CompilerStarted", p, new { model = StrategyCompiler.Model, draftRevision = c.revision });
                         Action<string,string> completed = (json, error) =>
                         {
                             if (match.EndDraft(c.matchId, c.phaseId, p, c.revision, json, error)) dirty = true;
                         };
 #if UNITY_EDITOR
-                        jobs[p] = StartCoroutine(editorCompiler(c.text, match.Builds[p], completed));
+                        StartCoroutine(editorCompiler(c.text, match.Builds[p], completed, cancelled));
 #else
-                        jobs[p] = StartCoroutine(StrategyCompiler.Interpret(c.text, match.Builds[p], completed));
+                        StartCoroutine(StrategyCompiler.Interpret(c.text, match.Builds[p], completed, cancelled));
 #endif
                     }
                     break;
@@ -276,8 +278,8 @@ namespace Pomapy
 
         void NewMatch()
         {
-            StopAllCoroutines();
-            Array.Clear(jobs, 0, jobs.Length);
+            jobIds[0]++;
+            jobIds[1]++;
             match.Reset();
             State = match.State;
             accumulator = 0;

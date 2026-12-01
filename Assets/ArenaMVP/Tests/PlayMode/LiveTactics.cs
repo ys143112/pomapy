@@ -129,5 +129,29 @@ public class LiveTactics
             },lines[i]+"\n"+s.Preview);
         }
     }
+    sealed class Runner : UnityEngine.MonoBehaviour {}
+
+    [UnityTest]
+    public IEnumerator CancelledInterpretEndsWithoutCallback()
+    {
+        if (Environment.GetEnvironmentVariable("POMAPY_TEST_LIVE_GEMINI") != "1")
+            Assert.Ignore("실제 Gemini 검사는 POMAPY_TEST_LIVE_GEMINI=1로 활성화합니다.");
+        bool cancel = false, called = false, ended = false;
+        IEnumerator Run()
+        {
+            yield return StrategyCompiler.Interpret("붙어서 공격해", new FighterBuild(), (j,e) => called = true, () => cancel);
+            ended = true;
+        }
+        var runner = new UnityEngine.GameObject("runner").AddComponent<Runner>();
+        runner.StartCoroutine(Run());
+        yield return null;
+        yield return null;
+        Assert.IsFalse(ended, "요청을 보내기 전에 끝남");
+        cancel = true;
+        for (int i = 0; i < 5 && !ended; i++) yield return null;
+        UnityEngine.Object.Destroy(runner.gameObject);
+        Assert.IsTrue(ended, "취소 후에도 계속 실행");
+        Assert.IsFalse(called, "취소한 해석이 결과를 보냄");
+    }
 }
 #endif

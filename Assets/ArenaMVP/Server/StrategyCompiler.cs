@@ -37,7 +37,8 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
 단순 거리대 선회는 단일 거리대 do만 사용해 접근 중에도 선회한다. 단순 적중 후 잠깐 후퇴는 recentHit 조건을 쓰고 0.5초 후 기본 행동으로 돌아간다. 한 조건만 참일 때 행동하는 단계도 반드시 마지막에 all:[],do:Wait 등을 둔다. 같은 단계에서 기본 행을 두 번 넣지 않는다.
 예문에 없는 조합도 같은 계약으로 작성한다. 추가 필드, 주석, 마크다운 금지.";
 
-        public static IEnumerator Interpret(string sentence, FighterBuild build, Action<string,string> finish)
+        // cancelled: checked every frame; once true the in-flight call is aborted and finish is never called.
+        public static IEnumerator Interpret(string sentence, FighterBuild build, Action<string,string> finish, Func<bool> cancelled = null)
         {
             // Hub and the editor can outlive changes to the Windows user environment.
 #if UNITY_EDITOR_WIN
@@ -47,6 +48,7 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
 #else
             var key = Environment.GetEnvironmentVariable("GEMINI_API_KEY");
 #endif
+            cancelled ??= () => false;
             if (string.IsNullOrWhiteSpace(key))
             {
                 finish(null, "서버의 GEMINI_API_KEY 설정이 필요합니다.");
@@ -62,7 +64,8 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
             while (true)
             {
                 string draft = null, failure = null;
-                yield return Request(key,system,instruction,deadline,(j,e) => { draft=j; failure=e; });
+                yield return Request(key,system,instruction,deadline,cancelled,(j,e) => { draft=j; failure=e; });
+                if (cancelled()) yield break;
                 if (failure != null) { finish(null,failure); yield break; }
                 string validationError = null;
                 Strategy plan = null;
@@ -124,7 +127,7 @@ openingExamples는 서로 독립적인 시작 상황이며 과거 사건이 없�
             ? "모델 요청 한도를 넘었습니다. 잠시 후 다시 해석하세요."
             : $"모델 호출 실패 (HTTP {code}). 서버 설정을 확인한 뒤 다시 해석하세요.";
 
-        static IEnumerator Request(string key,string system,string input,float deadline, Action<string,string> finish)
+        static IEnumerator Request(string key,string system,string input,float deadline,Func<bool> cancelled, Action<string,string> finish)
         {
             var body = new {
                 systemInstruction = new { parts = new[] { new { text = system } } },
@@ -145,7 +148,13 @@ openingExamples는 서로 독립적인 시작 상황이며 과거 사건이 없�
                     request.SetRequestHeader("Content-Type", "application/json");
                     request.SetRequestHeader("x-goog-api-key", key);
                     request.timeout = Math.Min(35, (int)Math.Ceiling(left));
-                    yield return request.SendWebRequest();
+                    var sending = request.SendWebRequest();
+                    while (!sending.isDone)
+                    {
+                        // Leaving the using block disposes the request; StopCoroutine would skip that.
+                        if (cancelled()) { request.Abort(); yield break; }
+                        yield return null;
+                    }
                     if (request.result == UnityWebRequest.Result.Success)
                     {
                         string json = null;
@@ -169,7 +178,12 @@ openingExamples는 서로 독립적인 시작 상황이며 과거 사건이 없�
                     if (wait < 0 || Time.realtimeSinceStartup + wait + 1 > deadline) { finish(null, CallFailure(code)); yield break; }
                     Debug.LogWarning($"Gemini HTTP {code} · {wait:0.#}초 뒤 재시도 ({attempt + 2}/{AttemptsPerCall})");
                 }
-                yield return new WaitForSecondsRealtime(wait);
+                float until = Time.realtimeSinceStartup + wait;
+                while (Time.realtimeSinceStartup < until)
+                {
+                    if (cancelled()) yield break;
+                    yield return null;
+                }
             }
         }
     }
