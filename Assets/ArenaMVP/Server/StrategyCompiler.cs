@@ -1,12 +1,8 @@
 using System;
 using System.Collections;
-using System.Globalization;
-using System.Text;
-using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
-using UnityEngine.Networking;
 
 namespace Pomapy
 {
@@ -14,8 +10,7 @@ namespace Pomapy
     {
         // One interpret request (draft, repair, review) gives up after this many seconds in total.
         public const float DeadlineSeconds = 60f;
-        public const int AttemptsPerCall = 3;
-        public static string Model => Environment.GetEnvironmentVariable("POMAPY_MODEL") ?? "gemini-3.5-flash-lite";
+        public static string Model => GeminiClient.Model;
         const string Contract = @"플레이어의 sentence를 게임 데이터로 읽고 한국어 작전을 실행할 JSON 객체 하나를 반환한다.
 성공 스키마 {""version"":2,""global"":[],""stages"":[{""name"":""기본"",""next"":[],""rules"":[{""all"":[],""do"":""Wait""}]}]}. 첫 단계가 시작점. 짧은 한글 이름은 중복 없이 20자 이내, 단계 1~8개.
 global과 각 단계의 next는 {""all"":[조건,...],""to"":""단계 이름""} 전환 배열(0~8개). 조건은 [sensor,비교,값]. all은 AND, 최대 6조건. 전환에는 빈 all 금지.
@@ -42,22 +37,13 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
 예문에 없는 조합도 같은 계약으로 작성한다. 추가 필드, 주석, 마크다운 금지.";
 
         // cancelled: checked every frame; once true the in-flight call is aborted and finish is never called.
+        // model: the LLM port; tests pass a fake, the server uses Gemini.
         public static IEnumerator Interpret(string sentence, FighterBuild build, Action<string,string> finish, Func<bool> cancelled = null)
+            => Interpret(sentence, build, finish, cancelled, new GeminiClient());
+
+        public static IEnumerator Interpret(string sentence, FighterBuild build, Action<string,string> finish, Func<bool> cancelled, IModelClient model)
         {
-            // Hub and the editor can outlive changes to the Windows user environment.
-#if UNITY_EDITOR_WIN
-            var key = Environment.GetEnvironmentVariable("GEMINI_API_KEY", EnvironmentVariableTarget.User);
-            if (string.IsNullOrWhiteSpace(key))
-                key = Environment.GetEnvironmentVariable("GEMINI_API_KEY");
-#else
-            var key = Environment.GetEnvironmentVariable("GEMINI_API_KEY");
-#endif
             cancelled ??= () => false;
-            if (string.IsNullOrWhiteSpace(key))
-            {
-                finish(null, "서버의 GEMINI_API_KEY 설정이 필요합니다.");
-                yield break;
-            }
             string input = JsonConvert.SerializeObject(new { build, skill = SkillBuilds.Name(build.skill),
                 skillEffect = SkillBuilds.Description(build.skill), skillRange = SkillBuilds.Range(build.skill), actions = Strategy.AvailableActions(build), sensors = Strategy.AvailableSensors(), sentence });
             float deadline = Time.realtimeSinceStartup + DeadlineSeconds;
@@ -68,7 +54,7 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
             while (true)
             {
                 string draft = null, failure = null;
-                yield return Request(key,system,instruction,deadline,cancelled,(j,e) => { draft=j; failure=e; });
+                yield return model.Generate(system,instruction,deadline,cancelled,(j,e) => { draft=j; failure=e; });
                 if (cancelled()) yield break;
                 if (failure != null) { finish(null,failure); yield break; }
                 string validationError = null;
@@ -114,80 +100,6 @@ openingExamples는 서로 독립적인 시작 상황이며 과거 사건이 없�
 모든 조항이 충족되면 {""verified"":true}만 반환한다. 원문이 지시하지 않은 변경은 피한다. 누락/충돌이 있으면 계약에 맞는 수정된 v2 JSON 전체 또는 unsupported를 반환한다.";
                 instruction = JsonConvert.SerializeObject(new { request = JObject.Parse(input), candidate = JObject.Parse(plan.Json),
                     preview = plan.Preview, openingExamples = plan.OpeningExamples(build) });
-            }
-        }
-
-        // Seconds to wait before retrying a failed call, or -1 when retrying will not help.
-        public static float RetryDelay(long code, string retryAfter, string body, int attempt)
-        {
-            if (code != 0 && code != 429 && code < 500) return -1;
-            if (float.TryParse(retryAfter, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) && seconds >= 0) return seconds;
-            var hint = Regex.Match(body ?? "", @"""retryDelay""\s*:\s*""(\d+(?:\.\d+)?)s""");
-            if (hint.Success) return float.Parse(hint.Groups[1].Value, CultureInfo.InvariantCulture);
-            return 1 << attempt;
-        }
-
-        static string CallFailure(long code) => code == 429
-            ? "모델 요청 한도를 넘었습니다. 잠시 후 다시 해석하세요."
-            : $"모델 호출 실패 (HTTP {code}). 서버 설정을 확인한 뒤 다시 해석하세요.";
-
-        static IEnumerator Request(string key,string system,string input,float deadline,Func<bool> cancelled, Action<string,string> finish)
-        {
-            var body = new {
-                systemInstruction = new { parts = new[] { new { text = system } } },
-                contents = new[] { new { role = "user", parts = new[] { new { text = input } } } },
-                generationConfig = new { responseMimeType = "application/json", temperature = 0 }
-            };
-            byte[] payload = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(body));
-            string endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + Uri.EscapeDataString(Model) + ":generateContent";
-            for (int attempt = 0; ; attempt++)
-            {
-                float left = deadline - Time.realtimeSinceStartup;
-                if (left < 1) { finish(null, "모델 응답이 늦어 해석을 중단했습니다. 잠시 후 다시 해석하세요."); yield break; }
-                float wait;
-                using (var request = new UnityWebRequest(endpoint, "POST"))
-                {
-                    request.uploadHandler = new UploadHandlerRaw(payload);
-                    request.downloadHandler = new DownloadHandlerBuffer();
-                    request.SetRequestHeader("Content-Type", "application/json");
-                    request.SetRequestHeader("x-goog-api-key", key);
-                    request.timeout = Math.Min(35, (int)Math.Ceiling(left));
-                    var sending = request.SendWebRequest();
-                    while (!sending.isDone)
-                    {
-                        // Leaving the using block disposes the request; StopCoroutine would skip that.
-                        if (cancelled()) { request.Abort(); yield break; }
-                        yield return null;
-                    }
-                    if (request.result == UnityWebRequest.Result.Success)
-                    {
-                        string json = null;
-                        try
-                        {
-                            var candidate = JObject.Parse(request.downloadHandler.text)["candidates"]?[0];
-                            if ((string)candidate?["finishReason"] == "STOP")
-                            {
-                                var parts = candidate["content"]?["parts"] as JArray;
-                                if (parts != null) foreach (var part in parts)
-                                    if ((bool?)part["thought"] != true) json += (string)part["text"];
-                            }
-                        }
-                        catch (JsonException) { }
-                        finish(json, string.IsNullOrWhiteSpace(json) ? "모델이 완성된 규칙을 반환하지 않았습니다. 문장을 바꾸어 다시 시도하세요." : null);
-                        yield break;
-                    }
-                    long code = request.responseCode;
-                    wait = attempt + 1 < AttemptsPerCall
-                        ? RetryDelay(code, request.GetResponseHeader("Retry-After"), request.downloadHandler.text, attempt) : -1;
-                    if (wait < 0 || Time.realtimeSinceStartup + wait + 1 > deadline) { finish(null, CallFailure(code)); yield break; }
-                    Debug.LogWarning($"Gemini HTTP {code} · {wait:0.#}초 뒤 재시도 ({attempt + 2}/{AttemptsPerCall})");
-                }
-                float until = Time.realtimeSinceStartup + wait;
-                while (Time.realtimeSinceStartup < until)
-                {
-                    if (cancelled()) yield break;
-                    yield return null;
-                }
             }
         }
     }
