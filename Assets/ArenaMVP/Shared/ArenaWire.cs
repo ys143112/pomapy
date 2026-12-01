@@ -23,8 +23,14 @@ namespace Pomapy
         public MatchState state;
     }
 
+    // Transport port: one seat's outgoing channel. ArenaWire (TCP) today; an NGO adapter could replace it.
+    public interface ISeatLink : IDisposable
+    {
+        void Send(object message);
+    }
+
     // One ordered, length-prefixed stream per seat. Never wait for a slow peer on Unity's thread.
-    public sealed class ArenaWire : IDisposable
+    public sealed class ArenaWire : ISeatLink
     {
         readonly TcpClient socket;
         readonly BlockingCollection<byte[]> outgoing = new BlockingCollection<byte[]>(64);
