@@ -6,6 +6,8 @@ using UnityEngine;
 namespace Pomapy
 {
     public enum Phase { InitialInput, Fighting, Editing, Finished, AnimalSelection }
+    // What one combat tick decided. Battle returns it; Match turns it into the result.
+    public enum Outcome { Continue, AWins, BWins, DoubleKO, Timeout }
 
     [Serializable]
     public class Seat
@@ -387,9 +389,31 @@ namespace Pomapy
             ApplyMotion(1-first, ref follow, leadMove, -toward, start, distance);
         }
 
-        public void Step()
+        // Match side: runs one combat tick only while fighting and settles the result once.
+        public void Tick()
         {
             if (State.phase != Phase.Fighting) return;
+            var outcome = Step();
+            if (outcome != Outcome.Continue) Finish(outcome);
+        }
+
+        void Finish(Outcome outcome)
+        {
+            State.result = outcome switch
+            {
+                Outcome.DoubleKO => "무승부 · 동시 탈락",
+                Outcome.AWins => Victory(0, 1),
+                Outcome.BWins => Victory(1, 0),
+                _ => "무승부 · 제한 시간",
+            };
+            State.phase = Phase.Finished;
+            Record("MatchEnded", -1, new { reason = State.result, fighters = State.seats });
+        }
+
+        // Battle side: advances one tick and reports the outcome; never changes the phase.
+        public Outcome Step()
+        {
+            if (State.phase != Phase.Fighting) return Outcome.Continue;
             var a = State.seats[0];
             var b = State.seats[1];
             var startA = new Vector2(a.x, a.z);
@@ -432,15 +456,10 @@ namespace Pomapy
                 Record("Hit",impact.player,new { impact.source, impact.damage, hpA = a.hp, hpB = b.hp });
             impacts.Clear();
             State.combatTick++;
-            if (a.hp == 0 && b.hp == 0) State.result = "무승부 · 동시 탈락";
-            else if (a.hp == 0) State.result = Victory(1, 0);
-            else if (b.hp == 0) State.result = Victory(0, 1);
-            else if (State.combatTick >= Limit) State.result = "무승부 · 제한 시간";
-            if (State.result != "")
-            {
-                State.phase = Phase.Finished;
-                Record("MatchEnded", -1, new { reason = State.result, fighters = State.seats });
-            }
+            if (a.hp == 0 && b.hp == 0) return Outcome.DoubleKO;
+            if (a.hp == 0) return Outcome.BWins;
+            if (b.hp == 0) return Outcome.AWins;
+            return State.combatTick >= Limit ? Outcome.Timeout : Outcome.Continue;
         }
 
         static void ObserveLowHealth(Seat seat, Move move, float distance, float after)
