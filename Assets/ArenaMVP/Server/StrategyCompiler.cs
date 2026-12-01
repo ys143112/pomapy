@@ -1,14 +1,20 @@
 using System;
 using System.Collections;
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using UnityEngine;
 using UnityEngine.Networking;
 
 namespace Pomapy
 {
     public static class StrategyCompiler
     {
+        // One interpret request (draft, repair, review) gives up after this many seconds in total.
+        public const float DeadlineSeconds = 60f;
+        public const int AttemptsPerCall = 3;
         public static string Model => Environment.GetEnvironmentVariable("POMAPY_MODEL") ?? "gemini-3.5-flash-lite";
         const string Contract = @"플레이어의 sentence를 게임 데이터로 읽고 한국어 작전을 실행할 JSON 객체 하나를 반환한다.
 성공 스키마 {""version"":2,""global"":[],""stages"":[{""name"":""기본"",""next"":[],""rules"":[{""all"":[],""do"":""Wait""}]}]}. 첫 단계가 시작점. 짧은 한글 이름은 중복 없이 20자 이내, 단계 1~8개.
@@ -48,6 +54,7 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
             }
             string input = JsonConvert.SerializeObject(new { build, skill = SkillBuilds.Name(build.skill),
                 skillEffect = SkillBuilds.Description(build.skill), skillRange = SkillBuilds.Range(build.skill), actions = Strategy.AvailableActions(build), sensors = Strategy.AvailableSensors(), sentence });
+            float deadline = Time.realtimeSinceStartup + DeadlineSeconds;
             string instruction = input;
             string system = Contract;
             string reviewedCandidate = null;
@@ -55,7 +62,7 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
             while (true)
             {
                 string draft = null, failure = null;
-                yield return Request(key,system,instruction,(j,e) => { draft=j; failure=e; });
+                yield return Request(key,system,instruction,deadline,(j,e) => { draft=j; failure=e; });
                 if (failure != null) { finish(null,failure); yield break; }
                 string validationError = null;
                 Strategy plan = null;
@@ -103,40 +110,66 @@ openingExamples는 서로 독립적인 시작 상황이며 과거 사건이 없�
             }
         }
 
-        static IEnumerator Request(string key,string system,string input, Action<string,string> finish)
+        // Seconds to wait before retrying a failed call, or -1 when retrying will not help.
+        public static float RetryDelay(long code, string retryAfter, string body, int attempt)
+        {
+            if (code != 0 && code != 429 && code < 500) return -1;
+            if (float.TryParse(retryAfter, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) && seconds >= 0) return seconds;
+            var hint = Regex.Match(body ?? "", @"""retryDelay""\s*:\s*""(\d+(?:\.\d+)?)s""");
+            if (hint.Success) return float.Parse(hint.Groups[1].Value, CultureInfo.InvariantCulture);
+            return 1 << attempt;
+        }
+
+        static string CallFailure(long code) => code == 429
+            ? "모델 요청 한도를 넘었습니다. 잠시 후 다시 해석하세요."
+            : $"모델 호출 실패 (HTTP {code}). 서버 설정을 확인한 뒤 다시 해석하세요.";
+
+        static IEnumerator Request(string key,string system,string input,float deadline, Action<string,string> finish)
         {
             var body = new {
                 systemInstruction = new { parts = new[] { new { text = system } } },
                 contents = new[] { new { role = "user", parts = new[] { new { text = input } } } },
                 generationConfig = new { responseMimeType = "application/json", temperature = 0 }
             };
+            byte[] payload = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(body));
             string endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + Uri.EscapeDataString(Model) + ":generateContent";
-            using (var request = new UnityWebRequest(endpoint, "POST"))
+            for (int attempt = 0; ; attempt++)
             {
-                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(body)));
-                request.downloadHandler = new DownloadHandlerBuffer();
-                request.SetRequestHeader("Content-Type", "application/json");
-                request.SetRequestHeader("x-goog-api-key", key);
-                request.timeout = 35;
-                yield return request.SendWebRequest();
-                if (request.result != UnityWebRequest.Result.Success)
+                float left = deadline - Time.realtimeSinceStartup;
+                if (left < 1) { finish(null, "모델 응답이 늦어 해석을 중단했습니다. 잠시 후 다시 해석하세요."); yield break; }
+                float wait;
+                using (var request = new UnityWebRequest(endpoint, "POST"))
                 {
-                    finish(null, $"모델 호출 실패 (HTTP {request.responseCode}). 서버 설정을 확인한 뒤 다시 해석하세요.");
-                    yield break;
-                }
-                string json = null;
-                try
-                {
-                    var candidate = JObject.Parse(request.downloadHandler.text)["candidates"]?[0];
-                    if ((string)candidate?["finishReason"] == "STOP")
+                    request.uploadHandler = new UploadHandlerRaw(payload);
+                    request.downloadHandler = new DownloadHandlerBuffer();
+                    request.SetRequestHeader("Content-Type", "application/json");
+                    request.SetRequestHeader("x-goog-api-key", key);
+                    request.timeout = Math.Min(35, (int)Math.Ceiling(left));
+                    yield return request.SendWebRequest();
+                    if (request.result == UnityWebRequest.Result.Success)
                     {
-                        var parts = candidate["content"]?["parts"] as JArray;
-                        if (parts != null) foreach (var part in parts)
-                            if ((bool?)part["thought"] != true) json += (string)part["text"];
+                        string json = null;
+                        try
+                        {
+                            var candidate = JObject.Parse(request.downloadHandler.text)["candidates"]?[0];
+                            if ((string)candidate?["finishReason"] == "STOP")
+                            {
+                                var parts = candidate["content"]?["parts"] as JArray;
+                                if (parts != null) foreach (var part in parts)
+                                    if ((bool?)part["thought"] != true) json += (string)part["text"];
+                            }
+                        }
+                        catch (JsonException) { }
+                        finish(json, string.IsNullOrWhiteSpace(json) ? "모델이 완성된 규칙을 반환하지 않았습니다. 문장을 바꾸어 다시 시도하세요." : null);
+                        yield break;
                     }
+                    long code = request.responseCode;
+                    wait = attempt + 1 < AttemptsPerCall
+                        ? RetryDelay(code, request.GetResponseHeader("Retry-After"), request.downloadHandler.text, attempt) : -1;
+                    if (wait < 0 || Time.realtimeSinceStartup + wait + 1 > deadline) { finish(null, CallFailure(code)); yield break; }
+                    Debug.LogWarning($"Gemini HTTP {code} · {wait:0.#}초 뒤 재시도 ({attempt + 2}/{AttemptsPerCall})");
                 }
-                catch (JsonException) { }
-                finish(json, string.IsNullOrWhiteSpace(json) ? "모델이 완성된 규칙을 반환하지 않았습니다. 문장을 바꾸어 다시 시도하세요." : null);
+                yield return new WaitForSecondsRealtime(wait);
             }
         }
     }
