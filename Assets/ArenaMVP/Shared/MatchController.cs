@@ -44,6 +44,19 @@ namespace Pomapy
         public Phase phase;
         public Seat[] seats;
         public string result = "";
+
+        // What one seat may see: the opponent's sentence and interpretation stay hidden until the match ends.
+        public MatchState ViewFor(int seat)
+        {
+            if (phase == Phase.Finished || seat < 0 || seat > 1) return this;
+            var view = Newtonsoft.Json.JsonConvert.DeserializeObject<MatchState>(Newtonsoft.Json.JsonConvert.SerializeObject(this));
+            var other = view.seats[1 - seat];
+            other.text = other.active = other.preview = other.error = other.stageReason = "";
+            other.stage = "비공개";
+            other.selected = other.action;
+            other.rule = 0;
+            return view;
+        }
     }
 
     public sealed partial class MatchController

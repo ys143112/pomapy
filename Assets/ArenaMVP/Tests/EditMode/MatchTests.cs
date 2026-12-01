@@ -66,6 +66,20 @@ public class MatchTests
         Assert.AreEqual(Phase.Fighting,m.State.phase);
         m.Tick();Assert.AreEqual("무승부 · 제한 시간",m.State.result);
     }
+    [Test] public void OpponentStrategyHiddenUntilFinished()
+    {
+        var m=Make(); Start(m,HitRun); m.Step();
+        var view=m.State.ViewFor(0);
+        Assert.AreEqual("테스트 전략",view.seats[0].text);
+        Assert.IsNotEmpty(view.seats[0].preview);
+        var other=view.seats[1];
+        Assert.AreEqual("",other.text); Assert.AreEqual("",other.active); Assert.AreEqual("",other.preview);
+        Assert.AreEqual("비공개",other.stage);
+        Assert.AreEqual(m.State.seats[1].hp,other.hp);
+        Assert.AreEqual("테스트 전략",m.State.seats[1].text,"원본 상태는 그대로");
+        m.State.phase=Phase.Finished;
+        Assert.AreSame(m.State,m.State.ViewFor(0));
+    }
     [Test] public void StepReportsOutcomeWithoutFinishing()
     {
         int ends=0;
