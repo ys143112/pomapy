@@ -8,7 +8,7 @@ public class RetryTests
     [TestCase(403L)]
     [TestCase(404L)]
     public void ClientErrorsAreNotRetried(long code) =>
-        Assert.AreEqual(-1f, StrategyCompiler.RetryDelay(code, null, null, 0));
+        Assert.AreEqual(-1f, GeminiClient.RetryDelay(code, null, null, 0));
 
     [TestCase(0L)]
     [TestCase(429L)]
@@ -16,16 +16,16 @@ public class RetryTests
     [TestCase(503L)]
     public void TransientErrorsBackOff(long code)
     {
-        Assert.AreEqual(1f, StrategyCompiler.RetryDelay(code, null, null, 0));
-        Assert.AreEqual(2f, StrategyCompiler.RetryDelay(code, null, null, 1));
+        Assert.AreEqual(1f, GeminiClient.RetryDelay(code, null, null, 0));
+        Assert.AreEqual(2f, GeminiClient.RetryDelay(code, null, null, 1));
     }
 
     [Test]
     public void ServerHintsWin()
     {
-        Assert.AreEqual(7f, StrategyCompiler.RetryDelay(429, "7", null, 0));
+        Assert.AreEqual(7f, GeminiClient.RetryDelay(429, "7", null, 0));
         const string body = "{\"error\":{\"code\":429,\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\": \"12.5s\"}]}}";
-        Assert.AreEqual(12.5f, StrategyCompiler.RetryDelay(429, null, body, 0));
-        Assert.AreEqual(1f, StrategyCompiler.RetryDelay(429, "Wed, 21 Oct 2026 07:28:00 GMT", null, 0));
+        Assert.AreEqual(12.5f, GeminiClient.RetryDelay(429, null, body, 0));
+        Assert.AreEqual(1f, GeminiClient.RetryDelay(429, "Wed, 21 Oct 2026 07:28:00 GMT", null, 0));
     }
 }
