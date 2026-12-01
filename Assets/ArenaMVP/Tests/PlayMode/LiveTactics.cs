@@ -110,24 +110,29 @@ public class LiveTactics
             new[]{Move.Approach,Move.BasicAttack,Move.Retreat,Move.Wait},
             new[]{Move.Wait,Move.BasicAttack,Move.BasicAttack,Move.Wait}
         };
+        // Check every sentence before failing: model answers vary, so one run should show all misses.
+        var misses=new System.Collections.Generic.List<string>();
         for(int i=0;i<lines.Length;i++)
         {
             string json=null,error=null;
             yield return StrategyCompiler.Interpret(lines[i],build,(j,e)=>{json=j;error=e;});
-            Assert.IsNull(error,lines[i]+": "+error);
+            if(error!=null) { misses.Add(lines[i]+": "+error); continue; }
             if(i==expected.Length)
             {
-                Assert.Throws<FormatException>(()=>Strategy.Parse(json,build));
-                TestContext.WriteLine(lines[i]+" → 지원 불가");
+                try { Strategy.Parse(json,build); misses.Add(lines[i]+": 지원 불가여야 함\n"+json); }
+                catch (FormatException) { TestContext.WriteLine(lines[i]+" → 지원 불가"); }
                 continue;
             }
             var s=Strategy.Parse(json,build);
-            TestContext.WriteLine(lines[i]+"\n"+s.Preview);
-            CollectionAssert.AreEqual(expected[i],new[]{
+            var actual=new[]{
                 FirstDecision(s,1,5,false,enemyClosing:i==3),FirstDecision(s,1,1.4f,false,enemyClosing:i==3),
                 FirstDecision(s,.25,1.4f,true,enemyClosing:i==3),FirstDecision(s,.25,3,false,enemyClosing:i==3)
-            },lines[i]+"\n"+s.Preview);
+            };
+            string report=lines[i]+"\n"+s.Preview+"\n기대 "+string.Join(",",expected[i])+" · 실제 "+string.Join(",",actual);
+            TestContext.WriteLine(report);
+            if(!System.Linq.Enumerable.SequenceEqual(expected[i],actual)) misses.Add(report);
         }
+        Assert.IsEmpty(misses,string.Join("\n\n",misses));
     }
 }
 #endif
