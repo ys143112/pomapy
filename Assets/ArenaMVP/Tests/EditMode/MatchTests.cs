@@ -37,7 +37,7 @@ public class MatchTests
         int ends=0;
         var m=Make(10,(s,e,p,d)=>{if(e=="MatchEnded")ends++;});
         Start(m);
-        for(int i=0;i<1501;i++)m.Step();
+        for(int i=0;i<1501;i++)m.Tick();
         Assert.AreEqual("소 승리 · 고양이 탈락",m.State.result);
         Assert.AreEqual(20,m.State.seats[0].hp);
         Assert.AreEqual(0,m.State.seats[1].hp);
@@ -56,15 +56,25 @@ public class MatchTests
     {
         var m=Make(); Start(m);
         foreach(var s in m.State.seats){s.hp=10;s.x=0;}
-        m.State.combatTick=tick;m.Step();
+        m.State.combatTick=tick;m.Tick();
         Assert.AreEqual("무승부 · 동시 탈락",m.State.result);
     }
     [Test] public void E03_TimeoutAtCombatLimit()
     {
         var m=Make(0); Start(m);
-        for(int i=0;i<MatchController.Limit - 1;i++)m.Step();
+        for(int i=0;i<MatchController.Limit - 1;i++)m.Tick();
         Assert.AreEqual(Phase.Fighting,m.State.phase);
-        m.Step();Assert.AreEqual("무승부 · 제한 시간",m.State.result);
+        m.Tick();Assert.AreEqual("무승부 · 제한 시간",m.State.result);
+    }
+    [Test] public void StepReportsOutcomeWithoutFinishing()
+    {
+        int ends=0;
+        var m=Make(10,(s,e,p,d)=>{if(e=="MatchEnded")ends++;}); Start(m);
+        foreach(var s in m.State.seats){s.hp=10;s.x=0;}
+        Assert.AreEqual(Outcome.DoubleKO,m.Step());
+        Assert.AreEqual(Phase.Fighting,m.State.phase);
+        Assert.AreEqual("",m.State.result);
+        Assert.AreEqual(0,ends);
     }
     [TestCase(0)]
     [TestCase(1)]

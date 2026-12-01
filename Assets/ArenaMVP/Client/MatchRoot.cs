@@ -212,7 +212,7 @@ namespace Pomapy
                 while (accumulator >= 1f / MatchController.Hz && State.phase == Phase.Fighting)
                 {
                     accumulator -= 1f / MatchController.Hz;
-                    match.Step();
+                    match.Tick();
                 }
                 if (State.phase == Phase.Finished) dirty = true;
             }
