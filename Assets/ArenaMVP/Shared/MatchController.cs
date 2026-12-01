@@ -57,6 +57,7 @@ namespace Pomapy
         public const int WindupTicks = 15;
         public const float AimHalfAngle = 15f;
         readonly Strategy.Memory[] memory = new Strategy.Memory[2];
+        readonly bool[] startAfterStrike = new bool[2];
         readonly Vector2[] wallHeading = new Vector2[2];
         readonly Action<MatchState,string,int,object> log;
 
@@ -91,6 +92,7 @@ namespace Pomapy
                 }
                 draft[p] = active[p] = null;
                 memory[p] = new Strategy.Memory();
+                startAfterStrike[p] = false;
                 wallHeading[p] = Vector2.zero;
             }
             if (animals != null) State.phase = Phase.AnimalSelection;
@@ -232,9 +234,8 @@ namespace Pomapy
                 {
                     if (active[i] != draft[i])
                     {
-                        memory[i].Enter(0, State.combatTick, "작전 시작");
-                        State.seats[i].windupUntil = -1;
-                        State.seats[i].stage = State.seats[i].stageReason = "";
+                        startAfterStrike[i] = State.seats[i].windupUntil >= 0;
+                        if (!startAfterStrike[i]) StartStrategy(i);
                     }
                     active[i] = draft[i];
                     State.seats[i].active = State.seats[i].text;
@@ -247,9 +248,23 @@ namespace Pomapy
 
         struct Decision { public Move selected, actual; public int rule; public Strategy.Intent intent; }
 
+        void StartStrategy(int p)
+        {
+            memory[p].Enter(0, State.combatTick, "작전 시작");
+            State.seats[p].stage = State.seats[p].stageReason = "";
+            startAfterStrike[p] = false;
+        }
+
         Decision Decide(int p, float distance)
         {
             var s = State.seats[p];
+            if (startAfterStrike[p])
+            {
+                // ResolveStrike settles the original aim on its original combat tick.
+                if (s.windupUntil >= 0)
+                    return new Decision { selected = Move.AimedStrike, actual = Move.Wait, rule = -1 };
+                StartStrategy(p);
+            }
             var b = Builds[p];
             bool attackReady = State.combatTick >= s.nextAttack;
             bool canAttack = distance <= b.range + .00001f && attackReady;
