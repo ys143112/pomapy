@@ -569,10 +569,12 @@ namespace Pomapy
                 bonus += SkillBuilds.CounterBonus;
                 Record("SwordCounter", p, new { bonus });
             }
-            DealDamage(p, Builds[p].damage + bonus, aimed, "Melee");
+            DealDamage(p, Builds[p].damage + bonus, aimed, DamageSource.Melee);
         }
 
-        void DealDamage(int p, int amount, bool aimed, string source)
+        enum DamageSource { Melee, Frost, Fireball, FireField, Burn }
+
+        void DealDamage(int p, int amount, bool aimed, DamageSource source)
         {
             var target = State.seats[1-p];
             if (amount <= 0 || target.hp <= 0) return;
@@ -583,7 +585,7 @@ namespace Pomapy
                 if (target.job.blockTick < target.lastSkillTick)
                     target.job.counterUntil = tick + SkillBuilds.CounterWindow + 1;
                 target.job.blockTick = tick;
-                Record("ShieldBlock", 1-p, new { prevented = amount - reduced, source });
+                Record("ShieldBlock", 1-p, new { prevented = amount - reduced, source = source.ToString() });
                 amount = reduced;
             }
             int damage = Math.Min(target.hp, amount);
@@ -594,9 +596,12 @@ namespace Pomapy
             target.impactZ = target.z;
             target.aimedImpact = aimed;
             State.seats[p].recentUntil = tick + HitWindow + 1;
-            memory[p].hits++;
-            memory[1-p].taken++;
-            if (log != null) impacts.Add((p, damage, source));
+            if (source is DamageSource.Melee or DamageSource.Frost or DamageSource.Fireball)
+            {
+                memory[p].hits++;
+                memory[1-p].taken++;
+            }
+            if (log != null) impacts.Add((p, damage, source.ToString()));
         }
 
         void ApplyAction(int p, Decision d, float distance, float after)
