@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace Pomapy
 {
-    public enum Move { Wait, Approach, BasicAttack, Retreat, StrafeLeft, StrafeRight, AimedStrike, UseSkill }
+    public enum Move { Wait, Approach, BasicAttack, Retreat, StrafeLeft, StrafeRight, AimedStrike, UseSkill, DisengageLeft, DisengageRight }
 
     public sealed partial class Strategy
     {
@@ -67,13 +67,24 @@ namespace Pomapy
             { Move.BasicAttack, ("기본 공격", "사거리 안에서 쿨다운이 끝났을 때 한 번 공격") },
             { Move.Retreat, ("후퇴", "상대 반대 방향으로 뛰어 거리 벌리기") },
             { Move.StrafeLeft, ("왼쪽 측면 이동", "상대를 향한 선의 왼쪽으로 돌아 달린다. 열린 공간에서는 정지한 상대를 중심으로 현재 거리에서 시계 방향으로 선회한다") },
-            { Move.StrafeRight, ("오른쪽 측면 이동", "상대를 향한 선의 오른쪽으로 돌아 달린다. 열린 공간에서는 정지한 상대를 중심으로 현재 거리에서 반시계 방향으로 선회한다") }
+            { Move.StrafeRight, ("오른쪽 측면 이동", "상대를 향한 선의 오른쪽으로 돌아 달린다. 열린 공간에서는 정지한 상대를 중심으로 현재 거리에서 반시계 방향으로 선회한다") },
+            { Move.DisengageLeft, ("왼쪽 이탈", "왼쪽으로 비스듬히 물러나며 상대와 거리를 벌린다") },
+            { Move.DisengageRight, ("오른쪽 이탈", "오른쪽으로 비스듬히 물러나며 상대와 거리를 벌린다") }
         };
 
         public static string Label(Move move) => actions[move].label;
 
-        internal static bool Permitted(Move move, FighterBuild build) =>
-            move == Move.UseSkill ? SkillBuilds.Active(build.skill) : move == Move.Wait || Array.IndexOf(build.allowed, move.ToString()) >= 0;
+        internal static bool Permitted(Move move, FighterBuild build)
+        {
+            if (move == Move.UseSkill) return SkillBuilds.Active(build.skill);
+            if (move == Move.Wait) return true;
+            if (move == Move.DisengageLeft || move == Move.DisengageRight)
+            {
+                var side = move == Move.DisengageLeft ? Move.StrafeLeft : Move.StrafeRight;
+                return Permitted(Move.Retreat, build) && Permitted(side, build);
+            }
+            return Array.IndexOf(build.allowed, move.ToString()) >= 0;
+        }
 
         public static Dictionary<string,string> AvailableActions(FighterBuild build) =>
             actions.Where(pair => Permitted(pair.Key, build)).ToDictionary(pair => pair.Key.ToString(), pair => pair.Value.meaning);
@@ -118,7 +129,9 @@ namespace Pomapy
                     "마지막 행에만 기본 행동이 한 번 필요합니다.");
                 var action = row["do"];
                 string id = action.Type == JTokenType.String ? (string)action : "";
-                Require(Enum.TryParse(id, out Move move) && move.ToString() == id && actions.ContainsKey(move) && move != Move.AimedStrike && move != Move.UseSkill && Permitted(move, build), "사용할 수 없는 행동입니다.");
+                Require(Enum.TryParse(id, out Move move) && move.ToString() == id &&
+                    (move is Move.Wait or Move.Approach or Move.BasicAttack or Move.Retreat or Move.StrafeLeft or Move.StrafeRight) &&
+                    Permitted(move, build), "사용할 수 없는 행동입니다.");
                 var rule = new Rule { action = move, conditions = all.Select(ParseCondition).ToArray() };
                 strategy.rules.Add(rule);
                 lines.Add((all.Count == 0 ? "그 밖에는" : string.Join(" · ", rule.conditions.Select(c => c.ToString()))) + " → " + Label(rule.action));

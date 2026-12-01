@@ -28,6 +28,7 @@ namespace Pomapy
             public double hpRatio, distance;
             public int tick;
             public bool recentHit, attackReady, enemyClosing, enemyWindingUp, skillReady, inSkillRange, inEnemyFire, inOwnGrove, counterReady, incomingBolt;
+            public bool InMeleeRange(FighterBuild build) => distance <= build.range + .00001f;
         }
 
         sealed class Sensor
@@ -54,7 +55,7 @@ namespace Pomapy
             ["hitsTaken"] = new Sensor("이 단계에서 직접 맞은 횟수 (화상·장판 제외)", "회", MatchController.Limit, (o,m) => m.taken),
             ["attackReady"] = new Sensor("내 공격 준비 완료", null, 1, (o,m) => o.attackReady ? 1 : 0),
             ["skillReady"] = new Sensor("선택 빌드의 발동 조건 준비", null, 1, (o,m) => o.skillReady ? 1 : 0),
-            ["inSkillRange"] = new Sensor("선택한 액티브 스킬의 사거리 안", null, 1, (o,m) => o.inSkillRange ? 1 : 0),
+            ["inSkillRange"] = new Sensor("상대가 스킬 사거리 안 (자기 전용 스킬은 항상 참)", null, 1, (o,m) => o.inSkillRange ? 1 : 0),
             ["incomingBolt"] = new Sensor("상대 투사체 준비 또는 비행 중", null, 1, (o,m) => o.incomingBolt ? 1 : 0),
             ["inEnemyFire"] = new Sensor("상대 불장판 안", null, 1, (o,m) => o.inEnemyFire ? 1 : 0),
             ["inOwnGrove"] = new Sensor("내 치유 지대 안", null, 1, (o,m) => o.inOwnGrove ? 1 : 0),
@@ -94,16 +95,67 @@ namespace Pomapy
             public Move move;
             public bool band, strike;
             public float min, max;
+            public bool configuredAttack;
+            public SkillTarget target;
+            public Move onOutOfRange = Move.Wait, onCooldown = Move.Wait;
+
             public Move Choose(double distance, bool canAttack)
             {
                 if (strike && canAttack) return Move.BasicAttack;
                 if (!band || move != Move.Wait) return move;
                 return distance < min ? Move.Retreat : distance > max ? Move.Approach : Move.Wait;
             }
+
+            // Range takes priority when both range and cooldown block the selected attack.
+            public Move ResolveAttack(Move selected, bool inRange, bool ready)
+            {
+                if (!inRange) return onOutOfRange;
+                return ready ? selected : onCooldown;
+            }
+
             public string Description => (band ? $"{min:0.##}~{max:0.##}m 유지" +
                 (move == Move.Wait ? "" : " + " + Label(move)) : Label(move)) +
                 (strike ? " · 사거리와 쿨다운 충족 시 기본 공격 우선" : "");
+
+            public string PreviewFor(FighterBuild build)
+            {
+                bool skill = move == Move.UseSkill;
+                string action = skill ? SkillBuilds.ActionLabel(build.skill) : Description;
+                if (!configuredAttack) return action;
+                if (skill) action += " · " + SkillBuilds.TargetLabel(target);
+
+                string meleeApproach = $"기본 공격 사거리({build.range:0.##}m)까지 접근";
+                string cooldown = onCooldown == Move.Approach
+                    ? (skill ? meleeApproach : "대기 (이미 기본 공격 사거리 안)")
+                    : Label(onCooldown);
+                if (skill && target == SkillTarget.Self)
+                    return $"{action} · 상대와 거리 무관 · 재사용 중이면 {cooldown}";
+
+                string approach = skill ? $"스킬 사거리({SkillBuilds.Range(build.skill):0.##}m)까지 접근" : meleeApproach;
+                string outside = onOutOfRange == Move.Approach ? approach : Label(onOutOfRange);
+                return $"{action} · 사거리 밖이면 {outside}, 사거리 안에서 재사용 중이면 {cooldown}";
+            }
         }
+
+        // Shared by the battle tick and the strategy reviewer's independent opening examples.
+        // A caster closes only to casting range to start a skill. While it recharges, Approach uses melee range.
+        internal static Move ResolveMove(Intent intent, Move selected, FighterBuild build, Observation observation, out float approachRange)
+        {
+            approachRange = build.range;
+            Move actual = selected;
+            if (selected is Move.BasicAttack or Move.AimedStrike or Move.UseSkill)
+            {
+                bool casting = selected == Move.UseSkill;
+                bool inRange = casting
+                    ? (intent?.target ?? SkillBuilds.DefaultTarget(build.skill)) == SkillTarget.Self || observation.inSkillRange
+                    : observation.InMeleeRange(build);
+                bool ready = casting ? observation.skillReady : observation.attackReady;
+                actual = intent?.ResolveAttack(selected, inRange, ready) ?? (inRange && ready ? selected : Move.Wait);
+                if (casting && !inRange && actual == Move.Approach) approachRange = SkillBuilds.Range(build.skill);
+            }
+            return actual == Move.Approach && observation.distance <= approachRange ? Move.Wait : actual;
+        }
+
         sealed class PlanRule { public Guard[] all; public Intent intent; }
         sealed class Edge { public Guard[] all; public int next; public string why; }
         sealed class Stage { public string name; public Edge[] edges; public PlanRule[] rules; }
@@ -138,17 +190,67 @@ namespace Pomapy
             }).ToArray();
         }
 
+        static readonly Move[] fallbackMoves =
+        {
+            Move.Wait, Move.Approach, Move.Retreat, Move.StrafeLeft, Move.StrafeRight,
+            Move.DisengageLeft, Move.DisengageRight
+        };
+
+        public static Move[] AvailableFallbacks(FighterBuild build) =>
+            fallbackMoves.Where(move => Permitted(move, build)).ToArray();
+
+        static T ParseChoice<T>(JToken token, string error) where T : struct, Enum
+        {
+            Require(token?.Type == JTokenType.String, error);
+            string id = (string)token;
+            Require(Enum.TryParse(id, out T value) && value.ToString() == id && Enum.IsDefined(typeof(T), value), error);
+            return value;
+        }
+
+        static Move ParseFallback(JToken token, Move[] allowed)
+        {
+            if (token == null) return Move.Wait;
+            var fallback = ParseChoice<Move>(token, "대체 행동 이름을 확인하세요.");
+            Require(Array.IndexOf(allowed, fallback) >= 0, "이 빌드로 실행할 수 없는 대체 행동입니다.");
+            return fallback;
+        }
+
+        static Intent ParseAttack(JObject spec, FighterBuild build)
+        {
+            foreach (var field in spec.Properties())
+                Require(field.Name is "action" or "target" or "onOutOfRange" or "onCooldown", "공격 행동에 알 수 없는 속성이 있습니다.");
+
+            var move = ParseChoice<Move>(spec["action"], "공격 행동 이름을 확인하세요.");
+            Require((move is Move.BasicAttack or Move.AimedStrike or Move.UseSkill) && Permitted(move, build),
+                "공격 설정은 이 빌드가 실행할 수 있는 공격이나 스킬에만 지정하세요.");
+            var result = new Intent { move = move, configuredAttack = true };
+            if (move == Move.UseSkill) result.target = SkillBuilds.DefaultTarget(build.skill);
+            if (spec["target"] != null)
+            {
+                Require(move == Move.UseSkill, "조준 지점은 스킬 시전에만 지정할 수 있습니다.");
+                result.target = ParseChoice<SkillTarget>(spec["target"], "조준 지점 이름을 확인하세요.");
+                Require(Array.IndexOf(SkillBuilds.SupportedTargets(build.skill), result.target) >= 0, "이 스킬이 지원하지 않는 조준 지점입니다.");
+            }
+            var allowed = AvailableFallbacks(build);
+            result.onOutOfRange = ParseFallback(spec["onOutOfRange"], allowed);
+            result.onCooldown = ParseFallback(spec["onCooldown"], allowed);
+            Require(move != Move.UseSkill || result.target != SkillTarget.Self || result.onOutOfRange == Move.Wait,
+                "자기 위치를 조준하는 스킬은 상대와 거리가 멀어도 사용할 수 있습니다. 상대와 거리에 따라 움직이려면 distance 조건을 쓰세요.");
+            return result;
+        }
+
         static Intent ParseIntent(JToken token, FighterBuild build)
         {
             var result = new Intent();
             if (token.Type == JTokenType.String)
             {
-                string id = (string)token;
-                Require(Enum.TryParse(id, out result.move) && result.move.ToString() == id &&
-                    actions.ContainsKey(result.move) && Permitted(result.move,build), "빌드가 실행할 수 없는 행동입니다.");
+                result.move = ParseChoice<Move>(token, "빌드가 실행할 수 없는 행동입니다.");
+                Require(actions.ContainsKey(result.move) && Permitted(result.move,build), "빌드가 실행할 수 없는 행동입니다.");
+                if (result.move == Move.UseSkill) result.target = SkillBuilds.DefaultTarget(build.skill);
                 return result;
             }
             var band = token as JObject;
+            if (band?["action"] != null) return ParseAttack(band, build);
             Require(band != null, "목표 거리는 min, max 형식입니다.");
             bool hasOrbit = band["orbit"] != null;
             if (hasOrbit) Fields(band,"min","max","orbit"); else Fields(band,"min","max");
@@ -214,11 +316,10 @@ namespace Pomapy
                     {
                         Require(row["strike"].Type == JTokenType.Boolean, "공격 우선 여부를 확인하세요.");
                         intent.strike = (bool)row["strike"];
-                        Require(!intent.strike || (Permitted(Move.BasicAttack,build) && intent.move != Move.AimedStrike && intent.move != Move.UseSkill), "기본 공격 우선을 사용할 수 없습니다.");
+                        Require(!intent.strike || (!intent.configuredAttack && Permitted(Move.BasicAttack,build) && intent.move != Move.AimedStrike && intent.move != Move.UseSkill), "기본 공격 우선을 사용할 수 없습니다.");
                     }
                     stage.rules[j] = new PlanRule { all = all, intent = intent };
-                    string action = intent.move == Move.UseSkill ? SkillBuilds.ActionLabel(build.skill) : intent.Description;
-                    preview.Add($"  {Describe(all)} → {action}");
+                    preview.Add($"  {Describe(all)} → {intent.PreviewFor(build)}");
                 }
             }
             plan.Preview = string.Join("\n",preview);
@@ -230,24 +331,27 @@ namespace Pomapy
         {
             var results = new List<string>();
             bool activeSkill = SkillBuilds.Active(build.skill);
-            double far = Math.Max(build.range + 3, SkillBuilds.Range(build.skill) + 1);
+            double skillRange = SkillBuilds.Range(build.skill);
+            var distances = new List<double> { build.range };
+            if (skillRange > build.range) distances.Add((build.range + skillRange) / 2);
+            distances.Add(Math.Min(Math.Sqrt(208), Math.Max(build.range + 3, skillRange + 1)));
             var skillStates = activeSkill ? new[]{true,false} : new[]{build.skill == SkillBuild.Flame};
             foreach (double hp in new[]{1d,.25d})
-            foreach (double distance in new[]{(double)build.range, Math.Min(Math.Sqrt(208),far)})
+            foreach (double distance in distances)
             foreach (bool ready in new[]{true,false})
             foreach (bool skillReady in skillStates)
             {
                 var o = new Observation { hpRatio = hp, distance = distance, attackReady = ready, skillReady = skillReady, inSkillRange = SkillBuilds.InRange(build.skill,distance) };
                 var intent = Evaluate(o,new Memory(),out var name,out _);
-                bool canAttack = ready && distance <= build.range;
+                bool canAttack = ready && o.InMeleeRange(build);
                 var selected = intent.Choose(distance,canAttack);
-                var actual = selected;
-                if (((selected == Move.BasicAttack || selected == Move.AimedStrike) && !canAttack) ||
-                    (selected == Move.UseSkill && !(o.inSkillRange && o.skillReady)) || (selected == Move.Approach && distance <= build.range)) actual = Move.Wait;
+                var actual = ResolveMove(intent, selected, build, o, out float approachRange);
                 string movement = intent.band && (actual == Move.StrafeLeft || actual == Move.StrafeRight)
                     ? " + " + intent.Description : "";
                 string skillState = activeSkill ? (skillReady ? ", 스킬 준비" : ", 스킬 재사용 중") : "";
                 string action = actual == Move.UseSkill ? SkillBuilds.ActionLabel(build.skill) : Label(actual);
+                if (actual == Move.UseSkill && intent.configuredAttack) action += " · " + SkillBuilds.TargetLabel(intent.target);
+                if (actual == Move.Approach && intent.configuredAttack) action += $" ({approachRange:0.##}m까지)";
                 results.Add($"HP {hp:P0}, {distance:0.##}m, 쿨다운 {(ready ? "완료" : "중")}{skillState} → {name} · {action}{movement}");
             }
             return results;

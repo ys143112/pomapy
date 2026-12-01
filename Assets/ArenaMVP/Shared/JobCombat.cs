@@ -25,12 +25,39 @@ namespace Pomapy
                 subject.z - caster.job.toZ)).sqrMagnitude <= radius * radius;
         }
 
-        void Cast(int p, Vector2 from, Vector2 enemy)
+        static int FlightTicks(float distance) =>
+            Math.Max(1, Mathf.CeilToInt(distance * Hz / SkillBuilds.BoltSpeed));
+
+        static Vector2 CastPoint(SkillBuild skill, SkillTarget aim, Vector2 from, Vector2 enemy, Vector2 previousEnemyStep)
+        {
+            if (aim == SkillTarget.Self) return from;
+            if (aim == SkillTarget.Enemy) return enemy;
+
+            float range = SkillBuilds.Range(skill);
+            Vector2 Lead(int ticks)
+            {
+                var forecast = InsideCourt(enemy + previousEnemyStep * ticks);
+                return from + Vector2.ClampMagnitude(forecast - from, range);
+            }
+            if (skill == SkillBuild.FireField) return Lead(SkillBuilds.ZoneDelay);
+
+            // Find the earliest predicted position reachable after the throw. Both the search
+            // horizon and the final point are bounded by this projectile's actual cast range.
+            int maxFlight = FlightTicks(range);
+            for (int flight = 1; flight < maxFlight; flight++)
+            {
+                var point = Lead(SkillBuilds.ThrowTicks + flight);
+                if (FlightTicks(Vector2.Distance(from, point)) <= flight) return point;
+            }
+            return Lead(SkillBuilds.ThrowTicks + maxFlight);
+        }
+
+        void Cast(int p, Vector2 from, Vector2 enemy, Vector2 previousEnemyStep, SkillTarget aim)
         {
             var s = State.seats[p];
             var job = s.job;
             int tick = State.combatTick;
-            var target = SkillBuilds.Range(s.skill) == 0 ? from : enemy;
+            var target = CastPoint(s.skill, aim, from, enemy, previousEnemyStep);
             job.fromX = from.x;
             job.fromZ = from.y;
             job.toX = target.x;
@@ -43,7 +70,7 @@ namespace Pomapy
             if (SkillBuilds.Projectile(s.skill))
             {
                 job.castUntil = tick + SkillBuilds.ThrowTicks;
-                job.flightTicks = Math.Max(1, Mathf.CeilToInt(Vector2.Distance(from, target) * Hz / SkillBuilds.BoltSpeed));
+                job.flightTicks = FlightTicks(Vector2.Distance(from, target));
                 job.endFlight = -1;
             }
             if (s.skill == SkillBuild.Knight) job.guardUntil = tick + SkillBuilds.GuardTicks;

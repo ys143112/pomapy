@@ -4,6 +4,7 @@ using UnityEngine;
 namespace Pomapy
 {
     public enum SkillBuild { Basic, Flame, Tide, Lightning, Pyromancer, FireField, Frost, Grove, Knight }
+    public enum SkillTarget { Enemy, Lead, Self }
 
     public static class SkillBuilds
     {
@@ -21,6 +22,21 @@ namespace Pomapy
         public static bool Active(SkillBuild build) => build == SkillBuild.Pyromancer || build == SkillBuild.FireField ||
             build == SkillBuild.Frost || build == SkillBuild.Grove || build == SkillBuild.Knight;
         public static bool Projectile(SkillBuild build) => build == SkillBuild.Pyromancer || build == SkillBuild.Frost;
+        public static SkillTarget DefaultTarget(SkillBuild build) =>
+            Range(build) > 0 ? SkillTarget.Enemy : SkillTarget.Self;
+
+        public static SkillTarget[] SupportedTargets(SkillBuild build)
+        {
+            if (build == SkillBuild.FireField) return new[] { SkillTarget.Enemy, SkillTarget.Lead, SkillTarget.Self };
+            if (Projectile(build)) return new[] { SkillTarget.Enemy, SkillTarget.Lead };
+            if (Active(build)) return new[] { SkillTarget.Self };
+            return Array.Empty<SkillTarget>();
+        }
+
+        public static string TargetLabel(SkillTarget target) => target switch {
+            SkillTarget.Enemy => "상대 현재 위치", SkillTarget.Lead => "상대 예상 진로",
+            SkillTarget.Self => "내 위치", _ => throw new ArgumentOutOfRangeException(nameof(target))
+        };
         public static float Range(SkillBuild build) => build switch {
             SkillBuild.Pyromancer => 5, SkillBuild.FireField => 4.5f, SkillBuild.Frost => 5.5f, _ => 0
         };
@@ -45,7 +61,7 @@ namespace Pomapy
             SkillBuild.Tide => $"피격 후 2초 안에 반격 적중 시 HP {TideHeal} 회복.",
             SkillBuild.Lightning => $"{ChargeDistance}m 이동 후 적중 시 다음 공격이 0.36초 빨라집니다.",
             SkillBuild.Pyromancer => $"화염탄 적중 시 피해 {FireImpact}. 이어서 화상이 {BurnDamage}씩 {BurnPulses}회 적용됩니다.",
-            SkillBuild.FireField => $"적 위치에 반경 {FieldRadius}m 불장판. 안에 있는 적에게 {FieldDamage}씩 최대 {ZonePulses}회.",
+            SkillBuild.FireField => $"지정 위치에 반경 {FieldRadius}m 불장판. 안에 있는 적에게 {FieldDamage}씩 최대 {ZonePulses}회.",
             SkillBuild.Frost => $"서리창 적중 시 피해 {FrostDamage}. 2.4초간 적 이동 속도 35% 감소.",
             SkillBuild.Grove => $"발밑에 반경 {GroveRadius}m 치유 지대. 안에 머무르면 HP {GroveHeal}씩 최대 {ZonePulses}회 회복.",
             SkillBuild.Knight => $"2초간 받는 피해 60% 감소. 첫 방어 후 3초 내 다음 검격 피해 +{CounterBonus}.",

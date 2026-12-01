@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
@@ -14,13 +15,17 @@ namespace Pomapy
         const string Contract = @"플레이어의 sentence를 게임 데이터로 읽고 한국어 작전을 실행할 JSON 객체 하나를 반환한다.
 성공 스키마 {""version"":2,""global"":[],""stages"":[{""name"":""기본"",""next"":[],""rules"":[{""all"":[],""do"":""Wait""}]}]}. 첫 단계가 시작점. 짧은 한글 이름은 중복 없이 20자 이내, 단계 1~8개.
 global과 각 단계의 next는 {""all"":[조건,...],""to"":""단계 이름""} 전환 배열(0~8개). 조건은 [sensor,비교,값]. all은 AND, 최대 6조건. 전환에는 빈 all 금지.
-skill과 skillEffect는 장착한 빌드다. actions에 UseSkill이 있으면 액티브 스킬이다. 시전 행은 skillReady와 inSkillRange가 모두 참일 때 do:UseSkill, strike 속성 없음. 쿨다운 중에는 원문의 이동·대기·근접 공격을 계속한다. 원거리 시전 요청 시 멀면 사거리까지 접근한다. 자기 중심 스킬은 거리가 무관하다. 일반 교전에서 액티브 빌드를 고르면 별도 금지나 더 우선하는 조건이 없는 한 전투에 스킬을 활용한다. 순수 대기·이동·기본 공격만 지시했으면 보존한다. 회복은 체력이 줄었을 때만, 방어는 위협 거리에 맞춰 시전한다. 날아오는 투사체 회피에는 incomingBolt, 장판 피하기에는 inEnemyFire, 치유 지대 지키기에는 inOwnGrove, 방패 반격에는 counterReady를 쓴다. UseSkill이 없으면 아래 적중 시 자동 발동 규칙을 따른다. 화염 강타를 지시하면 사거리 밖에서 접근하고 안에서 AimedStrike를 시도한다. 파도 반격은 피격 후 skillReady, 번개 기동은 이동 충전 후 skillReady일 때 공격하도록 조합할 수 있다. skillReady는 공격 사거리나 공격 쿨다운을 보장하지 않는다. 장착하지 않은 속성이나 효과는 사용할 수 없다.
+skill과 skillEffect는 장착한 빌드다. actions에 UseSkill이 있으면 액티브 스킬이다. 일반 교전에서 별도 금지나 더 우선하는 조건이 없는 한 스킬을 활용한다. 순수 대기·이동·기본 공격만 지시했으면 보존한다. 회복은 체력이 줄었을 때만, 방어는 위협 거리에 맞춰 시전한다. 날아오는 투사체 회피에는 incomingBolt, 장판 피하기에는 inEnemyFire, 치유 지대 지키기에는 inOwnGrove, 방패 반격에는 counterReady를 쓴다. UseSkill이 없으면 적중 시 자동 발동 규칙을 따른다. 화염 강타를 지시하면 사거리 밖에서 접근하고 안에서 AimedStrike를 시도한다. 파도 반격은 피격 후 skillReady, 번개 기동은 이동 충전 후 skillReady일 때 공격하도록 조합할 수 있다. skillReady는 공격 사거리나 공격 쿨다운을 보장하지 않는다. 장착하지 않은 속성이나 효과는 사용할 수 없다.
 전투 1틱마다 현재 단계에서 global 우선, 아니면 next를 위에서 아래로 검사해 최대 한 번 전환하고 도착 단계의 행동을 바로 선택한다. global이 이미 현재 단계를 가리키면 유지. next 자기 전환은 재시작.
 hitsDealt(내가 맞힘), hitsTaken(내가 맞음), stageSeconds는 단계 진입 시 0. 적중/피격은 공격 시도가 아니라 확정된 타격 후 다음 틱부터 보인다. combatSeconds는 경기 시작 기준. 편집 중 시계 정지.
 관측값과 타입은 sensors를 따른다. 숫자 비교는 < <= > >= == !=, 불리언은 == !=. HP %를 0~1로. N번 뒤에는 해당 횟수 >= N. 적중 기준과 피격 기준을 뒤집지 마라.
-각 단계 rules는 1~12개. 처음 일치한 행동, 끝 행만 all:[] 필수. do는 actions의 ID 문자열 또는 거리대 객체. 예: ""3미터 간격을 유지해""는 rules:[{""all"":[],""do"":{""min"":2.9,""max"":3.1}}]. 원하는 범위 안이면 대기한다.
+각 단계 rules는 1~12개. 처음 일치한 행동, 끝 행만 all:[] 필수. do는 actions의 ID 문자열, 거리대 객체 또는 공격 설정 객체다. 예: ""3미터 간격을 유지해""는 rules:[{""all"":[],""do"":{""min"":2.9,""max"":3.1}}]. 원하는 범위 안이면 대기한다.
+공격 설정 예: ""오는 길에 장판을 깔고, 안 닿으면 기다리고, 다시 쓸 수 있을 때까지 오른쪽으로 빠져"" → do:{""action"":""UseSkill"",""target"":""Lead"",""onOutOfRange"":""Wait"",""onCooldown"":""DisengageRight""}. action은 보유한 BasicAttack, AimedStrike, UseSkill 중 하나. target은 UseSkill에서만 skillTargets의 ID를 쓴다. Enemy는 현재 위치, Lead는 관측된 이동에 따른 예상 위치, Self는 내 발밑으로 상대 거리와 무관하다. “내 발밑”에는 inSkillRange 조건을 붙이지 않는다.
+onOutOfRange와 onCooldown은 fallbackActions의 이동 또는 대기다. 생략하면 Wait. 사거리 밖을 먼저 판단하고, 사거리 안에서만 재사용 여부를 본다. 시전·예고 준비가 끝나야 움직인다. 명시한 대체 행동을 수행하려면 같은 행의 all에 그 분기를 막는 거리·준비 조건을 넣지 않는다. “쫓지 마”에는 접근 대안을 넣지 않는다. “스킬이 닿을 때까지 접근”은 onOutOfRange:Approach. 재사용 중에 다른 공격을 지시하면 별도 rules로 표현한다. 공격 설정 객체에는 strike:true를 붙이지 않는다.
+“화염탄을 던져”처럼 상대에게 스킬을 쓰라고만 했으면, 위치 고정·추격 금지·목표 거리 지시가 없는 한 스킬 사거리까지 접근하게 한다. 자기 위치 시전에는 onOutOfRange를 생략한다. 조준 방식을 지정하지 않았으면 그 빌드의 기본 조준을 사용한다.
 min/max는 목표 거리대(m), orbit은 상대를 향한 선 기준 left(시계 방향), right(반시계 방향), none 중 하나. 좌우 이동·도주·선회 중 캐릭터는 실제 진행 방향을 본다. 거리 조정과 선회를 함께 한다. 3m 정도면 2.9~3.1m. 거리 유지 기본 3m. orbit은 선택 필드. 원문에 선회/측면 이동 의도가 명시된 때만 넣는다. 단순 간격 유지에는 orbit을 생략한다. 방향만 요청하면 StrafeLeft/Right. 방향 미지정 선회는 left.
-선택적 행 속성 ""strike"":true이면 해당 행동을 하는 중 사거리 안이고 쿨다운 완료일 때 기본 공격을 우선한다. 공격을 요청하지 않거나 금지한 작전에는 임의로 추가하지 마라.
+“오른쪽으로 돌아”는 StrafeRight, “오른쪽으로 빠지며 거리를 벌려”는 DisengageRight. 왼쪽도 같은 방식이다. 해당 빌드의 actions에서 가능한 ID만 사용한다.
+선택적 행 속성 ""strike"":true이면 이동·대기 중 사거리 안이고 쿨다운 완료일 때 기본 공격을 우선한다. 공격을 요청하지 않거나 금지한 작전에는 임의로 추가하지 마라.
 가까이 붙어 싸워 → 기본 행 do:""Approach"",strike:true. 사거리 밖에서 쫓지 말고 오는 적만 때려 → do:""Wait"",strike:true. 도망가 → do:""Retreat"".
 도망가면서 때려/치고 빠져(다른 제한 없을 때) → 최근 내 적중이면 Retreat, 기본은 Approach와 strike:true. 쫓지 말라고 하면 기본 Retreat와 strike:true. '3m까지 물러나'는 3m 이상에서 Wait, 멀리서 재접근하지 않는다.
 쿨다운 중 오른쪽으로 돌며 붙어서 싸워 → distance가 사거리보다 크면 Approach, 기본 StrafeRight + strike:true. 체력 금지/후퇴가 있으면 우선한다.
@@ -44,8 +49,13 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
         public static IEnumerator Interpret(string sentence, FighterBuild build, Action<string,string> finish, Func<bool> cancelled, IModelClient model)
         {
             cancelled ??= () => false;
-            string input = JsonConvert.SerializeObject(new { build, skill = SkillBuilds.Name(build.skill),
-                skillEffect = SkillBuilds.Description(build.skill), skillRange = SkillBuilds.Range(build.skill), actions = Strategy.AvailableActions(build), sensors = Strategy.AvailableSensors(), sentence });
+            string input = JsonConvert.SerializeObject(new {
+                build, skill = SkillBuilds.Name(build.skill), skillEffect = SkillBuilds.Description(build.skill),
+                skillRange = SkillBuilds.Range(build.skill), actions = Strategy.AvailableActions(build),
+                fallbackActions = Strategy.AvailableFallbacks(build).Select(move => move.ToString()),
+                skillTargets = SkillBuilds.SupportedTargets(build.skill).ToDictionary(target => target.ToString(), SkillBuilds.TargetLabel),
+                sensors = Strategy.AvailableSensors(), sentence
+            });
             float deadline = Time.realtimeSinceStartup + DeadlineSeconds;
             string instruction = input;
             string system = Contract;

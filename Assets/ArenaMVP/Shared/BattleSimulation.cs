@@ -58,7 +58,14 @@ namespace Pomapy
             if (!startAfterStrike[p]) StartStrategy(p);
         }
 
-        struct Decision { public Move selected, actual; public int rule; public Strategy.Intent intent; }
+        struct Decision
+        {
+            public Move selected, actual;
+            public int rule;
+            public Strategy.Intent intent;
+            public SkillTarget target;
+            public float approachRange;
+        }
 
         void StartStrategy(int p)
         {
@@ -102,15 +109,20 @@ namespace Pomapy
                 selected = intent.Choose(distance,canAttack);
             }
             else selected = match.Active(p).Select(observation.hpRatio,distance,observation.recentHit,out rule,attackReady);
-            bool striking = selected == Move.BasicAttack || selected == Move.AimedStrike;
-            var actual = !Strategy.Permitted(selected,b) || s.windupUntil >= 0 || s.job.castUntil > State.combatTick || (striking && !canAttack) ||
-                (selected == Move.UseSkill && !(observation.skillReady && observation.inSkillRange)) ||
-                (selected == Move.Approach && distance <= b.range) ? Move.Wait : selected;
-            return new Decision { selected = selected, actual = actual, rule = rule, intent = intent };
+            var d = new Decision {
+                selected = selected, rule = rule, intent = intent,
+                target = intent != null && intent.configuredAttack ? intent.target : SkillBuilds.DefaultTarget(s.skill)
+            };
+            if (!Strategy.Permitted(selected,b) || s.windupUntil >= 0 || s.job.castUntil > State.combatTick)
+                d.actual = Move.Wait;
+            else
+                d.actual = Strategy.ResolveMove(intent, selected, b, observation, out d.approachRange);
+            return d;
         }
 
+        const float CourtHalfWidth = 6f, CourtHalfDepth = 4f;
         static Vector2 InsideCourt(Vector2 position) =>
-            new Vector2(Mathf.Clamp(position.x,-6,6), Mathf.Clamp(position.y,-4,4));
+            new Vector2(Mathf.Clamp(position.x,-CourtHalfWidth,CourtHalfWidth), Mathf.Clamp(position.y,-CourtHalfDepth,CourtHalfDepth));
 
         // Keep running along a blocking wall. Turn onto the next edge at a corner
         // instead of alternating between a clipped step and a step back into it.
@@ -141,6 +153,37 @@ namespace Pomapy
 
         static bool IsStrafe(Move move) => move == Move.StrafeLeft || move == Move.StrafeRight;
 
+        static bool IsDisengage(Move move) => move == Move.DisengageLeft || move == Move.DisengageRight;
+
+        Vector2 DisengagePosition(int p, Vector2 start, Vector2 toward, Vector2 opponent, Move move, float step)
+        {
+            float side = move == Move.DisengageLeft ? 1f : -1f;
+            var tangent = new Vector2(-toward.y, toward.x) * side;
+            var direction = (tangent - toward).normalized;
+            var desired = start + direction * step;
+            var clipped = InsideCourt(desired);
+            if (Mathf.Abs(desired.x) < CourtHalfWidth && Mathf.Abs(desired.y) < CourtHalfDepth)
+            {
+                wallHeading[p] = Vector2.zero;
+                return desired;
+            }
+            if (wallHeading[p] == Vector2.zero)
+            {
+                // Keep the requested component that is free along the wall.
+                if (clipped != start) return clipped;
+                if (clipped.x != desired.x && clipped.y != desired.y)
+                {
+                    // Both axes are blocked at a corner. Choose the exit farther from the opponent.
+                    var exitX = new Vector2(-Mathf.Sign(direction.x), 0);
+                    var exitZ = new Vector2(0, -Mathf.Sign(direction.y));
+                    var away = start - opponent;
+                    wallHeading[p] = Vector2.Dot(exitX, away) >= Vector2.Dot(exitZ, away) ? exitX : exitZ;
+                }
+            }
+            // Keep a blocked corner's exit until the requested diagonal opens into the court.
+            return RetreatPosition(p, start, direction, opponent, step);
+        }
+
         static Vector2 StrafePosition(Vector2 start, Vector2 opponent, Vector2 toward, Move move, Move other, float step)
         {
             var left = new Vector2(-toward.y, toward.x);
@@ -159,7 +202,7 @@ namespace Pomapy
         {
             var s = State.seats[p];
             var b = Builds[p];
-            if (d.actual != Move.Retreat) wallHeading[p] = Vector2.zero;
+            if (d.actual != s.actualMove || (d.actual != Move.Retreat && !IsDisengage(d.actual))) wallHeading[p] = Vector2.zero;
             var start = new Vector2(s.x, s.z);
             s.stepX = s.stepZ = 0;
             Vector2 end;
@@ -183,12 +226,13 @@ namespace Pomapy
             }
             else if (d.actual == Move.Approach)
             {
-                float gap = Mathf.Max(0, distance - b.range);
+                float gap = Mathf.Max(0, distance - d.approachRange);
                 float step = Mathf.Min(maxStep, other == Move.Approach ? gap * 0.5f : gap);
                 end = InsideCourt(start + toward * step);
             }
             else if (d.actual == Move.Retreat) end = RetreatPosition(p, start, -toward, opponent, maxStep);
             else if (IsStrafe(d.actual)) end = StrafePosition(start, opponent, toward, d.actual, other, maxStep);
+            else if (IsDisengage(d.actual)) end = DisengagePosition(p, start, toward, opponent, d.actual, maxStep);
             else return;
             if (end == start) d.actual = Move.Wait;
             var displacement = end - start;
@@ -199,19 +243,25 @@ namespace Pomapy
             s.z = end.y;
         }
 
-        // Both decisions use the starting snapshot. Resolve the retreat displacement
-        // before capping pursuit at melee range so a moving target can be caught.
+        // Pursuit can use the opponent's displacement once both moves have been chosen.
+        // A caster closing only to skill range yields ground to a simultaneous closer approach.
+        static bool ApproachAfter(Decision follower, Decision leader) => follower.actual == Move.Approach &&
+            (leader.actual == Move.Retreat || IsDisengage(leader.actual) ||
+             (leader.actual == Move.Approach && follower.selected == Move.UseSkill && follower.approachRange > leader.approachRange));
+
         void MovePair(int first, ref Decision lead, ref Decision follow, Vector2 start, Vector2 otherStart, Vector2 toward, float distance)
         {
             var leadMove = lead.actual;
+            bool updatePursuit = ApproachAfter(follow, lead);
             ApplyMotion(first, ref lead, follow.actual, toward, otherStart, distance);
-            if (lead.actual == Move.Retreat && follow.actual == Move.Approach)
+            if (updatePursuit)
             {
                 var runner = State.seats[first];
                 start = new Vector2(runner.x,runner.z);
                 var delta = otherStart - start;
                 distance = delta.magnitude;
                 if (distance > 0) toward = delta / distance;
+                leadMove = Move.Wait; // The gap already includes all movement from the leader.
             }
             ApplyMotion(1-first, ref follow, leadMove, -toward, start, distance);
         }
@@ -226,13 +276,15 @@ namespace Pomapy
             var b = State.seats[1];
             var startA = new Vector2(a.x, a.z);
             var startB = new Vector2(b.x, b.z);
+            var previousStepA = new Vector2(a.stepX, a.stepZ);
+            var previousStepB = new Vector2(b.stepX, b.stepZ);
             var delta = startB - startA;
             // Round sub-millimetre floating noise at threshold boundaries.
             float distance = Mathf.Round(delta.magnitude * 10000) / 10000;
             var direction = delta.sqrMagnitude == 0 ? Vector2.right : delta.normalized;
             var da = Decide(0, distance);
             var db = Decide(1, distance);
-            if (db.actual == Move.Retreat && da.actual == Move.Approach)
+            if (ApproachAfter(da, db))
                 MovePair(1, ref db, ref da, startB, startA, -direction, distance);
             else
                 MovePair(0, ref da, ref db, startA, startB, direction, distance);
@@ -243,8 +295,8 @@ namespace Pomapy
             b.closing = Vector2.Distance(new Vector2(b.x,b.z),startA) < distance - .001f;
             ApplyAction(0, da, distance, after);
             ApplyAction(1, db, distance, after);
-            if (da.actual == Move.UseSkill) Cast(0, startA, startB);
-            if (db.actual == Move.UseSkill) Cast(1, startB, startA);
+            if (da.actual == Move.UseSkill) Cast(0, startA, startB, previousStepB, da.target);
+            if (db.actual == Move.UseSkill) Cast(1, startB, startA, previousStepA, db.target);
             bool hitA = ResolveStrike(0,da.actual,direction);
             bool hitB = ResolveStrike(1,db.actual,-direction);
             // Read both triggers before either impact updates the counterattack window.
