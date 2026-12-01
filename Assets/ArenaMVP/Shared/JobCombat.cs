@@ -12,7 +12,7 @@ namespace Pomapy
         public int burnLeft, nextBurn, slowUntil, guardUntil, counterUntil;
     }
 
-    public sealed partial class MatchController
+    public sealed partial class BattleSimulation
     {
         bool InsideGuard(Seat s) => State.combatTick < s.job.guardUntil;
 
