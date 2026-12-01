@@ -80,6 +80,19 @@ public class MatchTests
         m.State.phase=Phase.Finished;
         Assert.AreSame(m.State,m.State.ViewFor(0));
     }
+    [Test] public void BattleEventsReportHitsOnceAndSkipDecisions()
+    {
+        var m=Make(); Start(m);
+        for(int i=0;i<200 && m.State.seats[1].hp==m.State.seats[1].maxHp;i++) m.Tick();
+        var events=m.TakeEvents();
+        var hit=System.Array.Find(events,e=>e.kind=="Hit");
+        Assert.IsNotNull(hit,"적중 이벤트");
+        Assert.IsFalse(System.Array.Exists(events,e=>e.kind=="Decision"),"매 틱 결정 기록은 이벤트가 아님");
+        Assert.IsEmpty(m.TakeEvents(),"한 번 꺼낸 이벤트는 다시 나오지 않음");
+        var log=new EventLog(); log.Add(events); int seen=log.Total;
+        log.Add(new[]{new BattleEvent{kind="Miss"}});
+        CollectionAssert.AreEqual(new[]{"Miss"},System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(log.Since(seen),e=>e.kind)));
+    }
     [Test] public void StepReportsOutcomeWithoutFinishing()
     {
         int ends=0;
