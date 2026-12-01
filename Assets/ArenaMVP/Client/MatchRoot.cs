@@ -20,14 +20,18 @@ namespace Pomapy
         ServerRoot server;
         TcpSeatListener listener;
         MatchState ServerState => server?.State;
+        EventLog ServerEvents => server?.Events;
         int ServerConnected => server?.Connected ?? 0;
 #else
         MatchState ServerState => null;
+        EventLog ServerEvents => null;
         int ServerConnected => 0;
 #endif
         ClientRoot client;
 
         public MatchState State => ServerState ?? client?.State;
+        // Battle events (hit, miss, skill...) in arrival order, for effects that should fire on the moment.
+        public EventLog Events => ServerEvents ?? client?.Events;
         public int Connected => client != null ? client.Connected : ServerConnected;
         public int MySeat => client?.MySeat ?? -1;
         public string Status => client?.Status ?? "";

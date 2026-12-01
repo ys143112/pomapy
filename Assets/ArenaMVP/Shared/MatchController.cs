@@ -9,56 +9,6 @@ namespace Pomapy
     // What one combat tick decided. Battle returns it; Match turns it into the result.
     public enum Outcome { Continue, AWins, BWins, DoubleKO, Timeout }
 
-    [Serializable]
-    public class Seat
-    {
-        public string animalId, animalName;
-        public SkillBuild skill;
-        public int lastSkillTick = -1000, skillUses, lastHeal;
-        public float lastDischargeDistance;
-        public int hp, maxHp, nextAttack, recentUntil, chances = 2, revision, rule, interprets;
-        public JobState job = new JobState();
-        public int lastMeleeTick = -1000;
-        public float meleeTargetX, meleeTargetZ;
-        public int lastDamageTaken, windupUntil = -1, lastMiss = -1000;
-        public int lastImpactTick = -1;
-        public float impactX, impactZ;
-        public bool aimedImpact;
-        public float aimX, aimZ, strikeX, strikeZ;
-        public Move actualMove;
-        public float stepX, stepZ, travelled;
-        public bool closing;
-        public string stage = "", stageReason = "";
-        public float x, z;
-        public bool ready, pending, valid;
-        public string text = "", active = "", preview = "", error = "", action = "대기", selected = "", comparison = "";
-
-        public int TicksSinceStrike(int tick) => tick - lastMeleeTick;
-    }
-
-    [Serializable]
-    public class MatchState
-    {
-        public string matchId;
-        public int phaseId, combatTick, requester = -1;
-        public Phase phase;
-        public Seat[] seats;
-        public string result = "";
-
-        // What one seat may see: the opponent's sentence and interpretation stay hidden until the match ends.
-        public MatchState ViewFor(int seat)
-        {
-            if (phase == Phase.Finished || seat < 0 || seat > 1) return this;
-            var view = Newtonsoft.Json.JsonConvert.DeserializeObject<MatchState>(Newtonsoft.Json.JsonConvert.SerializeObject(this));
-            var other = view.seats[1 - seat];
-            other.text = other.active = other.preview = other.error = other.stageReason = "";
-            other.stage = "비공개";
-            other.selected = other.action;
-            other.rule = 0;
-            return view;
-        }
-    }
-
     public sealed partial class MatchController
     {
         public const int Hz = 50, Limit = 90 * Hz, HitWindow = 25;
@@ -282,8 +232,8 @@ namespace Pomapy
 
         // Battle side does the tick; Match only reads the Outcome.
         public Outcome Step() => battle.Step();
+        public BattleEvent[] TakeEvents() => battle.TakeEvents();
 
         internal Strategy Active(int p) => active[p];
-        internal bool Logging => log != null;
     }
 }

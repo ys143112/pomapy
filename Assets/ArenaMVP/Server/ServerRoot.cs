@@ -92,9 +92,14 @@ namespace Pomapy
             if (dirty || (snapshotTime >= 0.05f && State.phase == Phase.Fighting)) Publish();
         }
 
+        // Recent battle events for a local screen; remote screens get them in each Frame.
+        public readonly EventLog Events = new EventLog();
+
         void Publish()
         {
-            for (int i = 0; i < 2; i++) peers[i]?.Send(new Frame { state = State.ViewFor(i), seat = i, connected = Connected });
+            var events = match.TakeEvents();
+            Events.Add(events);
+            for (int i = 0; i < 2; i++) peers[i]?.Send(new Frame { state = State.ViewFor(i), seat = i, connected = Connected, events = events });
             dirty = false;
             snapshotTime = 0;
         }

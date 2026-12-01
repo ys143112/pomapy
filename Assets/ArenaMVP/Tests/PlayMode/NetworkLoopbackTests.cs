@@ -70,6 +70,7 @@ public class NetworkLoopbackTests
             yield return Until(() => Array.TrueForAll(clients, c => c.State.phase == Phase.Fighting && c.State.combatTick > 10), "전투 시작");
             Assert.AreEqual("", Seat(0).State.seats[1].active, "전투 중에도 상대 작전은 비공개");
             Assert.AreEqual(Seat(0).State.seats[1].hp, Seat(1).State.seats[1].hp, "두 화면의 체력은 같아야 함");
+            yield return Until(() => Array.TrueForAll(clients, c => System.Linq.Enumerable.Any(c.Events.Since(0), e => e.kind == "Hit")), "적중 이벤트 수신");
         }
         finally
         {

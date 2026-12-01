@@ -15,6 +15,7 @@ namespace Pomapy
         public int Connected { get; private set; }
         public string Status { get; private set; } = "";
         public bool Connecting { get; private set; }
+        public readonly EventLog Events = new EventLog();
         readonly FighterDefinition[] animals;
         readonly ConcurrentQueue<Action> inbox = new ConcurrentQueue<Action>();
         ArenaWire link;
@@ -97,6 +98,7 @@ namespace Pomapy
             Connected = f.connected;
             bool transition = State?.matchId != f.state.matchId || State.phase != f.state.phase || State.phaseId != f.state.phaseId;
             State = f.state;
+            if (f.events != null) Events.Add(f.events);
             if (transition) Debug.Log($"Pomapy seat={MySeat} match={State.matchId} phase={State.phaseId}/{State.phase} tick={State.combatTick} HP={State.seats[0].hp}/{State.seats[1].hp} {State.result}");
             Connecting = false;
         }

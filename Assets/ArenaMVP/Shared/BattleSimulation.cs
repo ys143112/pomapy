@@ -18,13 +18,31 @@ namespace Pomapy
         readonly Vector2[] wallHeading = new Vector2[2];
         MatchState State => match.State;
         FighterBuild[] Builds => match.Builds;
-        void Record(string name, int p, object detail) => match.Record(name, p, detail);
+        readonly List<BattleEvent> events = new List<BattleEvent>();
+
+        // Every battle record is also an event for the clients, except the per-tick decision trace.
+        void Record(string name, int p, object detail)
+        {
+            match.Record(name, p, detail);
+            if (name == "Decision") return;
+            if (events.Count >= 256) events.RemoveAt(0); // shortcut: drops the oldest if nobody drains; fine for a 2-player view.
+            events.Add(new BattleEvent { tick = State.combatTick, player = p, kind = name, detail = detail });
+        }
+
+        // Events since the last call, oldest first.
+        public BattleEvent[] TakeEvents()
+        {
+            var taken = events.ToArray();
+            events.Clear();
+            return taken;
+        }
 
         public BattleSimulation(MatchController match) { this.match = match; }
 
         public void Reset()
         {
             impacts.Clear();
+            events.Clear();
             for (int p = 0; p < 2; p++)
             {
                 memory[p] = new Strategy.Memory();
@@ -356,7 +374,7 @@ namespace Pomapy
                 memory[p].hits++;
                 memory[1-p].taken++;
             }
-            if (match.Logging) impacts.Add((p, damage, source.ToString()));
+            impacts.Add((p, damage, source.ToString()));
         }
 
         void ApplyAction(int p, Decision d, float distance, float after)
