@@ -65,11 +65,12 @@ namespace Pomapy
             public Strategy.Intent intent;
             public SkillTarget target;
             public float approachRange;
+            public Vector2 previousEnemyStep;
         }
 
         void StartStrategy(int p)
         {
-            memory[p].Enter(0, State.combatTick, "작전 시작");
+            memory[p].Enter(0, State.combatTick, State.seats[p].travelled, "작전 시작");
             State.seats[p].stage = State.seats[p].stageReason = "";
             startAfterStrike[p] = false;
         }
@@ -88,16 +89,30 @@ namespace Pomapy
             bool attackReady = State.combatTick >= s.nextAttack;
             bool canAttack = distance <= b.range + .00001f && attackReady;
             var enemy = State.seats[1-p];
+            var position = new Vector2(s.x, s.z);
+            var previousPosition = position - new Vector2(s.stepX, s.stepZ);
+            // Measure the enemy's last displacement against our stationary, previous position.
+            var enemyOffset = new Vector2(enemy.x, enemy.z) - previousPosition;
+            var previousEnemyOffset = enemyOffset - new Vector2(enemy.stepX, enemy.stepZ);
+            int tick = State.combatTick;
+            bool Recent(int eventTick) => eventTick >= 0 && eventTick <= tick && tick - eventTick <= HitWindow;
             var observation = new Strategy.Observation {
-                hpRatio = (double)s.hp / s.maxHp, distance = distance, tick = State.combatTick,
-                recentHit = State.combatTick < s.recentUntil, attackReady = attackReady,
-                skillReady = SkillBuilds.Ready(s, State.combatTick),
+                hpRatio = (double)s.hp / s.maxHp, enemyHpRatio = (double)enemy.hp / enemy.maxHp, distance = distance, tick = tick,
+                centerDistance = position.magnitude, wallDistance = Mathf.Min(CourtHalfWidth - Mathf.Abs(s.x), CourtHalfDepth - Mathf.Abs(s.z)),
+                travelled = s.travelled,
+                recentHit = tick < s.recentUntil, recentMiss = Recent(s.lastMiss), recentDamage = Recent(s.lastImpactTick) && s.lastDamageTaken > 0,
+                enemyMissedStrike = Recent(enemy.lastMiss),
+                enemyMissedProjectile = SkillBuilds.Projectile(enemy.skill) && Recent(enemy.job.endFlight) && enemy.job.endFlight != enemy.job.impactTick,
+                attackReady = attackReady, skillReady = SkillBuilds.Ready(s, tick),
                 inSkillRange = SkillBuilds.InRange(s.skill, distance),
                 inEnemyFire = InsideZone(enemy, s, SkillBuild.FireField),
+                enemyInOwnFire = InsideZone(s, enemy, SkillBuild.FireField),
                 incomingBolt = SkillBuilds.Projectile(enemy.skill) && enemy.lastSkillTick >= 0 && enemy.job.endFlight < 0,
-                inOwnGrove = InsideZone(s, s, SkillBuild.Grove),
-                counterReady = s.job.counterUntil > State.combatTick,
-                enemyClosing = State.seats[1-p].closing, enemyWindingUp = State.seats[1-p].windupUntil >= State.combatTick
+                projectileOnCourse = ProjectileOnCourse(enemy, position),
+                inOwnGrove = InsideZone(s, s, SkillBuild.Grove), ownGroveActive = ZoneActive(s, SkillBuild.Grove),
+                counterReady = s.job.counterUntil > tick, enemyGuarding = InsideGuard(enemy),
+                enemyClosing = enemy.closing, enemyRetreating = enemyOffset.magnitude > previousEnemyOffset.magnitude + .001f,
+                enemyWindingUp = enemy.windupUntil >= tick, enemyInMeleeRange = distance <= Builds[1-p].range + .00001f
             };
             Strategy.Intent intent = null;
             Move selected;
@@ -120,7 +135,10 @@ namespace Pomapy
             return d;
         }
 
-        const float CourtHalfWidth = 6f, CourtHalfDepth = 4f;
+        const float CourtHalfWidth = 6f;
+        internal const float CourtHalfDepth = 4f;
+        internal static readonly double CourtRadius = Math.Sqrt(CourtHalfWidth * CourtHalfWidth + CourtHalfDepth * CourtHalfDepth);
+        static float CombatDistance(Vector2 delta) => Mathf.Round(delta.magnitude * 10000f) / 10000f;
         static Vector2 InsideCourt(Vector2 position) =>
             new Vector2(Mathf.Clamp(position.x,-CourtHalfWidth,CourtHalfWidth), Mathf.Clamp(position.y,-CourtHalfDepth,CourtHalfDepth));
 
@@ -227,13 +245,13 @@ namespace Pomapy
             else if (d.actual == Move.Approach)
             {
                 float gap = Mathf.Max(0, distance - d.approachRange);
-                float step = Mathf.Min(maxStep, other == Move.Approach ? gap * 0.5f : gap);
+                float step = Mathf.Min(maxStep, Strategy.ClosesToRange(other) ? gap * 0.5f : gap);
                 end = InsideCourt(start + toward * step);
             }
             else if (d.actual == Move.Retreat) end = RetreatPosition(p, start, -toward, opponent, maxStep);
             else if (IsStrafe(d.actual)) end = StrafePosition(start, opponent, toward, d.actual, other, maxStep);
             else if (IsDisengage(d.actual)) end = DisengagePosition(p, start, toward, opponent, d.actual, maxStep);
-            else return;
+            else if (!TryTacticalStep(p, d, other, start, opponent, toward, maxStep, out end)) return;
             if (end == start) d.actual = Move.Wait;
             var displacement = end - start;
             s.stepX = displacement.x;
@@ -280,10 +298,13 @@ namespace Pomapy
             var previousStepB = new Vector2(b.stepX, b.stepZ);
             var delta = startB - startA;
             // Round sub-millimetre floating noise at threshold boundaries.
-            float distance = Mathf.Round(delta.magnitude * 10000) / 10000;
+            float distance = CombatDistance(delta);
             var direction = delta.sqrMagnitude == 0 ? Vector2.right : delta.normalized;
             var da = Decide(0, distance);
             var db = Decide(1, distance);
+            // Keep the last observed movement even after the first seat takes its new step.
+            da.previousEnemyStep = previousStepB;
+            db.previousEnemyStep = previousStepA;
             if (ApproachAfter(da, db))
                 MovePair(1, ref db, ref da, startB, startA, -direction, distance);
             else
@@ -347,7 +368,7 @@ namespace Pomapy
             seat.windupUntil = -1;
             var enemy = State.seats[1-p];
             var offset = new Vector2(enemy.x-seat.x,enemy.z-seat.z);
-            bool hit = offset.magnitude <= Builds[p].range + .00001f && (offset.sqrMagnitude < .000001f ||
+            bool hit = CombatDistance(offset) <= Builds[p].range + .00001f && (offset.sqrMagnitude < .000001f ||
                 Vector2.Dot(new Vector2(seat.aimX,seat.aimZ),offset.normalized) >= Mathf.Cos(AimHalfAngle*Mathf.Deg2Rad));
             if (!hit)
             {

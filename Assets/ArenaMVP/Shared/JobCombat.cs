@@ -16,12 +16,17 @@ namespace Pomapy
     {
         bool InsideGuard(Seat s) => State.combatTick < s.job.guardUntil;
 
+        bool ZoneActive(Seat caster, SkillBuild kind)
+        {
+            return caster.skill == kind && caster.lastSkillTick >= 0 &&
+                State.combatTick - caster.lastSkillTick < SkillBuilds.ZoneDuration;
+        }
+
         bool InsideZone(Seat caster, Seat subject, SkillBuild kind)
         {
-            if (caster.skill != kind || caster.lastSkillTick < 0) return false;
-            int age = State.combatTick - caster.lastSkillTick;
+            if (!ZoneActive(caster, kind)) return false;
             float radius = kind == SkillBuild.FireField ? SkillBuilds.FieldRadius : SkillBuilds.GroveRadius;
-            return age < SkillBuilds.ZoneDuration && (new Vector2(subject.x - caster.job.toX,
+            return (new Vector2(subject.x - caster.job.toX,
                 subject.z - caster.job.toZ)).sqrMagnitude <= radius * radius;
         }
 
@@ -34,12 +39,22 @@ namespace Pomapy
             if (aim == SkillTarget.Enemy) return enemy;
 
             float range = SkillBuilds.Range(skill);
-            Vector2 Lead(int ticks)
+            Vector2 WithinReach(Vector2 point) =>
+                from + Vector2.ClampMagnitude(InsideCourt(point) - from, range);
+            Vector2 Lead(int ticks) => WithinReach(enemy + previousEnemyStep * ticks);
+            if (skill == SkillBuild.FireField)
             {
-                var forecast = InsideCourt(enemy + previousEnemyStep * ticks);
-                return from + Vector2.ClampMagnitude(forecast - from, range);
+                if (aim == SkillTarget.Between) return WithinReach((from + enemy) * .5f);
+                if (aim == SkillTarget.EnemyLeft || aim == SkillTarget.EnemyRight)
+                {
+                    // Same caster-relative left as strafe. Coincident fighters have no lateral axis.
+                    var toward = (enemy - from).normalized;
+                    var left = new Vector2(-toward.y, toward.x);
+                    float offset = aim == SkillTarget.EnemyLeft ? SkillBuilds.FieldRadius : -SkillBuilds.FieldRadius;
+                    return WithinReach(enemy + left * offset);
+                }
+                return Lead(SkillBuilds.ZoneDelay);
             }
-            if (skill == SkillBuild.FireField) return Lead(SkillBuilds.ZoneDelay);
 
             // Find the earliest predicted position reachable after the throw. Both the search
             // horizon and the final point are bounded by this projectile's actual cast range.

@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Pomapy
 {
     public enum SkillBuild { Basic, Flame, Tide, Lightning, Pyromancer, FireField, Frost, Grove, Knight }
-    public enum SkillTarget { Enemy, Lead, Self }
+    public enum SkillTarget { Enemy, Lead, Self, Between, EnemyLeft, EnemyRight }
 
     public static class SkillBuilds
     {
@@ -27,7 +27,9 @@ namespace Pomapy
 
         public static SkillTarget[] SupportedTargets(SkillBuild build)
         {
-            if (build == SkillBuild.FireField) return new[] { SkillTarget.Enemy, SkillTarget.Lead, SkillTarget.Self };
+            if (build == SkillBuild.FireField) return new[] {
+                SkillTarget.Enemy, SkillTarget.Lead, SkillTarget.Self, SkillTarget.Between, SkillTarget.EnemyLeft, SkillTarget.EnemyRight
+            };
             if (Projectile(build)) return new[] { SkillTarget.Enemy, SkillTarget.Lead };
             if (Active(build)) return new[] { SkillTarget.Self };
             return Array.Empty<SkillTarget>();
@@ -35,11 +37,16 @@ namespace Pomapy
 
         public static string TargetLabel(SkillTarget target) => target switch {
             SkillTarget.Enemy => "상대 현재 위치", SkillTarget.Lead => "상대 예상 진로",
-            SkillTarget.Self => "내 위치", _ => throw new ArgumentOutOfRangeException(nameof(target))
+            SkillTarget.Self => "내 위치", SkillTarget.Between => "나와 상대 사이의 중간 지점",
+            SkillTarget.EnemyLeft => "내가 상대를 바라볼 때 상대 왼쪽 옆", SkillTarget.EnemyRight => "내가 상대를 바라볼 때 상대 오른쪽 옆",
+            _ => throw new ArgumentOutOfRangeException(nameof(target))
         };
         public static float Range(SkillBuild build) => build switch {
             SkillBuild.Pyromancer => 5, SkillBuild.FireField => 4.5f, SkillBuild.Frost => 5.5f, _ => 0
         };
+        // For a midpoint cast, the enemy can be twice as far away as the placement point.
+        public static float MaxEnemyDistance(SkillBuild build, SkillTarget target) =>
+            build == SkillBuild.FireField && target == SkillTarget.Between ? Range(build) * 2f : Range(build);
         public static bool InRange(SkillBuild build, double distance) =>
             Active(build) && (Range(build) == 0 || distance <= Range(build) + .00001);
         public static int Cooldown(SkillBuild build) => build switch {
@@ -79,9 +86,9 @@ namespace Pomapy
             SkillBuild.Tide => "가만히 기다리다가 한 대 맞으면 반격해",
             SkillBuild.Lightning => "상대를 왼쪽으로 돌다가 충전되면 붙어서 때려",
             SkillBuild.Pyromancer => "4m를 유지하며 화염탄을 던져",
-            SkillBuild.FireField => "오는 길에 불장판을 깔고 오른쪽으로 돌아",
+            SkillBuild.FireField => "우리 사이에 불장판을 깔고, 다시 쓸 때까지 오른쪽 뒤로 빠져",
             SkillBuild.Frost => "서리창을 던지고 재사용을 기다리는 동안 거리를 벌려",
-            SkillBuild.Grove => "붙어서 싸우고 체력이 70% 아래면 치유 지대를 깔고 그 안에서 싸워",
+            SkillBuild.Grove => "체력이 70% 아래면 치유 지대를 깔아. 지대가 남아 있으면 안으로 돌아가서 기다리고, 그 밖에는 붙어서 싸워",
             SkillBuild.Knight => "다가오는 적이 2m 안에 들어오면 방패를 들고 붙어서 검으로 반격해",
             _ => "붙어서 공격해"
         };
