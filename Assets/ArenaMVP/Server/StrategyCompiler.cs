@@ -19,8 +19,8 @@ skill과 skillEffect는 장착한 빌드다. actions에 UseSkill이 있으면 �
 전투 1틱마다 현재 단계에서 global 우선, 아니면 next를 위에서 아래로 검사해 최대 한 번 전환하고 도착 단계의 행동을 바로 선택한다. global이 이미 현재 단계를 가리키면 유지. next 자기 전환은 재시작.
 hitsDealt(내가 맞힘), hitsTaken(내가 맞음), stageSeconds는 단계 진입 시 0. 적중/피격은 공격 시도가 아니라 확정된 타격 후 다음 틱부터 보인다. combatSeconds는 경기 시작 기준. 편집 중 시계 정지.
 관측값과 타입은 sensors를 따른다. 숫자 비교는 < <= > >= == !=, 불리언은 == !=. HP %를 0~1로. N번 뒤에는 해당 횟수 >= N. 적중 기준과 피격 기준을 뒤집지 마라.
-각 단계 rules는 1~12개. 처음 일치한 행동, 끝 행만 all:[] 필수. do는 actions의 ID 문자열, 거리대 객체 또는 공격 설정 객체다. 예: ""3미터 간격을 유지해""는 rules:[{""all"":[],""do"":{""min"":2.9,""max"":3.1}}]. 원하는 범위 안이면 대기한다.
-공격 설정 예: ""오는 길에 장판을 깔고, 안 닿으면 기다리고, 다시 쓸 수 있을 때까지 오른쪽으로 빠져"" → do:{""action"":""UseSkill"",""target"":""Lead"",""onOutOfRange"":""Wait"",""onCooldown"":""DisengageRight""}. action은 보유한 BasicAttack, AimedStrike, UseSkill 중 하나. target은 UseSkill에서만 skillTargets의 ID를 쓴다. Enemy는 현재 위치, Lead는 관측된 이동에 따른 예상 위치, Self는 내 발밑으로 상대 거리와 무관하다. “내 발밑”에는 inSkillRange 조건을 붙이지 않는다.
+각 단계 rules는 1~12개. 처음 일치한 행동, 끝 행만 all:[] 필수. do는 행동 ID 또는 아래 이동·조준·거리 설정 객체다. 객체 필드명은 예시의 대소문자를 지킨다. 예: ""3미터 간격을 유지해""는 rules:[{""all"":[],""do"":{""min"":2.9,""max"":3.1}}]. 원하는 범위 안이면 대기한다.
+공격 설정 예: ""오는 길에 장판을 깔고, 안 닿으면 기다리고, 다시 쓸 수 있을 때까지 오른쪽으로 빠져"" → do:{""action"":""UseSkill"",""target"":""Lead"",""onOutOfRange"":""Wait"",""onCooldown"":""DisengageRight""}. action은 보유한 BasicAttack, AimedStrike, UseSkill 중 하나. target은 UseSkill에서만 skillTargets의 ID 또는 지원되는 offsetTarget 객체를 쓴다. Enemy는 현재 위치, Lead는 관측된 이동에 따른 예상 위치, Self는 내 발밑으로 상대 거리와 무관하다. “내 발밑”에는 inSkillRange 조건을 붙이지 않는다.
 onOutOfRange와 onCooldown은 fallbackActions의 이동 또는 대기다. 생략하면 Wait. 사거리 밖을 먼저 판단하고, 사거리 안에서만 재사용 여부를 본다. 시전·예고 준비가 끝나야 움직인다. 명시한 대체 행동을 수행하려면 같은 행의 all에 그 분기를 막는 거리·준비 조건을 넣지 않는다. “쫓지 마”에는 접근 대안을 넣지 않는다. “스킬이 닿을 때까지 접근”은 onOutOfRange:Approach. 재사용 중에 다른 공격을 지시하면 별도 rules로 표현한다. 공격 설정 객체에는 strike:true를 붙이지 않는다.
 “화염탄을 던져”처럼 상대에게 스킬을 쓰라고만 했으면, 위치 고정·추격 금지·목표 거리 지시가 없는 한 스킬 사거리까지 접근하게 한다. 자기 위치 시전에는 onOutOfRange를 생략한다. 조준 방식을 지정하지 않았으면 그 빌드의 기본 조준을 사용한다.
 min/max는 목표 거리대(m), orbit은 상대를 향한 선 기준 left(시계 방향), right(반시계 방향), none 중 하나. 좌우 이동·도주·선회 중 캐릭터는 실제 진행 방향을 본다. 거리 조정과 선회를 함께 한다. 3m 정도면 2.9~3.1m. 거리 유지 기본 3m. orbit은 선택 필드. 원문에 선회/측면 이동 의도가 명시된 때만 넣는다. 단순 간격 유지에는 orbit을 생략한다. 방향만 요청하면 StrafeLeft/Right. 방향 미지정 선회는 left.
@@ -29,8 +29,13 @@ min/max는 목표 거리대(m), orbit은 상대를 향한 선 기준 left(시계
 “화염탄이 나를 향하면 피하고 다시 3m를 유지해”는 projectileOnCourse가 참인 행에 EvadeProjectile, 마지막 행에 거리대를 넣는다. 투척 준비만 보고 먼저 움직이라는 지시에 incomingBolt를 쓴다. 불장판 안에서 ExitEnemyField, 내 치유 지대 밖에서 ReturnToGrove를 쓸 수 있다. 회피에는 점프·순간이동·무적이 없다. 숲지기가 지대를 설치해야 복귀할 수 있다.
 “피해”처럼 수단이 열려 있으면 걸어서 피할 수 있다. “점프해서 피해”나 “순간이동해”처럼 미지원 동작을 명시하면 그 동작과 가능한 이동 대안을 unsupported에 설명한다. 경기장 장식은 엄폐나 충돌 판정 대상으로 사용할 수 없다.
 “상대가 빗맞히면 반격”은 상대 예고 공격의 실제 빗나감(enemyMissedStrike)이나 상대 투사체의 빗나감(enemyMissedProjectile)을 사용한다. 내 예고 공격의 빗나감(recentMiss), 단순히 내 위치가 탄도 밖에 있는 상태와 구분한다. 예고 공격과 투사체 중 어느 쪽이든에 반응할 때는 각 조건을 별도 규칙 행으로 쓴다.
-“상대를 왼쪽으로 2m 돌아간 뒤 멈춰”는 처음 단계에서 StrafeLeft, next stageTravel >= 2 때 Wait 단계로 전환한다. stageTravel은 현재 단계에서 실제로 이동한 길이(m)다. “벽에서 1m 이내면”은 wallDistance <= 1. centerDistance는 경기장 중앙까지 거리, enemyInMeleeRange는 내가 상대의 기본 공격 사거리 안에 있다는 뜻이다. StrafeLeft/Right는 상대 기준 선회다. 처음 바라본 방향을 고정해 옆으로 직진하라는 요구를 선회로 바꾸지 않는다.
+“상대를 왼쪽으로 2m 돌아간 뒤 멈춰”는 처음 단계에서 StrafeLeft, next stageTravel >= 2 때 Wait 단계로 전환한다. stageTravel은 현재 단계에서 실제로 이동한 길이(m)다. “벽에서 1m 이내면”은 wallDistance <= 1. centerDistance는 경기장 중앙까지 거리, enemyInMeleeRange는 내가 상대의 기본 공격 사거리 안에 있다는 뜻이다. StrafeLeft/Right는 상대 기준 선회다. 처음 본 상대 방향을 기준으로 왼쪽 2m 직진은 {""goTo"":""StageOffset"",""direction"":""Left"",""meters"":2}로 지정한다.
 불장판으로 “둘 사이를 막아”는 target:Between, “내가 볼 때 상대 왼쪽 옆에 깔아”는 EnemyLeft다. 중간 지점은 그 지점까지의 거리로 판정하므로 Between 행의 all에 inSkillRange를 넣지 않는다. 장판을 까는 것은 자리를 위협하는 행동이며 적을 붙들어 놓는 효과는 없다.
+GoTo는 문자열 대신 do:{""goTo"":목적지}로 쓴다. waypoints의 DuelStart=경기 시작 자리, StageStart=단계 시작 자리, SavedPosition=마지막으로 기억한 자리, Center, Point(x,z), Enemy, EnemyLead(직전 속도로 1초 뒤), StageOffset(direction:Forward/Back/Left/Right,meters). stopDistance(m)는 목적지에 얼마나 가까워지면 멈출지다. Point의 x는 -6~6, z는 -4~4. 원문에 좌표가 없으면 만들지 마라. 도착 조건은 waypointReached. GoTo는 공격 대안 ID 문자열로 쓸 수 없으므로 준비 여부에 따른 별도 규칙으로 나눈다.
+“회피 직전 자리로 돌아와”는 보통 단계 → 위협이 생기면 회피 단계(단계 속성 ""remember"":true, 들어간 틱의 내 좌표를 한 번 저장, do:EvadeProjectile) → 위협이 사라지면 복귀 단계(do:{""goTo"":""SavedPosition""}, 도착 후 원래 단계). 두 자리를 따로 기억하라고 하면 각 단계에 ""remember"":""매복""처럼 이름을 붙이고 {""goTo"":""SavedPosition"",""slot"":""매복""}으로 그 자리를 선택한다. 같은 이름의 다음 저장은 그 자리만 갱신한다. 새 작전은 기억을 비우므로 모든 복귀 지시에 먼저 저장할 단계가 있어야 한다.
+“반 바퀴 돌고 멈춰”는 do:{""orbit"":""left"",""degrees"":180}. 반 바퀴 뒤 공격은 next:[{""all"":[[""stageOrbitLeft"","">="",180]],""to"":""공격""}]. 원문에 간격도 있으면 같은 객체에 min,max. degrees는 현재 단계의 누적 각도, stageTravel은 보행 길이다. 새 각도로 다시 시작하려면 단계를 전환한다. stageVisits는 한 작전에서 이 단계에 들어온 횟수, stageCasts는 현재 단계의 실제 시전 횟수, stageDamageTaken/Dealt는 실제 HP 피해량이다.
+“불장판을 밟지 말고 접근해”는 do:{""move"":""Approach"",""avoid"":""EnemyFire""}. goTo, 선회·거리대, 이동 대안이 있는 공격 객체에도 avoid를 붙일 수 있다. 장판 밖에서부터 우회하되 도착 가능 구역 전체가 막히면 기다린다. 대기 중 내 발밑에 장판이 깔려도 탈출하라는 지시는 inEnemyFire → ExitEnemyField를 높은 우선순위로 둔다.
+offsetTarget이 있으면 target:{""anchor"":""Enemy"",""direction"":""EnemyTravel"",""meters"":2}는 상대가 직전에 움직인 방향으로 2m 앞이다. Self/Enemy/Between 기준점과 제공된 방향을 사용한다. EnemyTravelBack은 진행 반대, Left/Right는 내가 상대를 볼 때의 좌우. 상대가 멈춰 진행 방향을 알 수 없으면 기준점을 쓴다. 코트 안으로 제한한 최종 지점까지의 거리로 시전 여부를 판단하므로 inSkillRange로 해당 행을 막지 마라. 거리·방향이 없는 일반 예측 조준에는 기존 Lead를 쓴다.
 선택적 행 속성 ""strike"":true이면 이동·대기 중 사거리 안이고 쿨다운 완료일 때 기본 공격을 우선한다. 공격을 요청하지 않거나 금지한 작전에는 임의로 추가하지 마라.
 가까이 붙어 싸워 → 기본 행 do:""Approach"",strike:true. 사거리 밖에서 쫓지 말고 오는 적만 때려 → do:""Wait"",strike:true. 도망가 → do:""Retreat"".
 도망가면서 때려/치고 빠져(다른 제한 없을 때) → 최근 내 적중이면 Retreat, 기본은 Approach와 strike:true. 쫓지 말라고 하면 기본 Retreat와 strike:true. '3m까지 물러나'는 3m 이상에서 Wait, 멀리서 재접근하지 않는다.
@@ -60,6 +65,10 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
                 skillRange = SkillBuilds.Range(build.skill), actions = Strategy.AvailableActions(build),
                 fallbackActions = Strategy.AvailableFallbacks(build).Select(move => move.ToString()),
                 skillTargets = SkillBuilds.SupportedTargets(build.skill).ToDictionary(target => target.ToString(), SkillBuilds.TargetLabel),
+                waypoints = Strategy.AvailableWaypoints(build),
+                offsetTarget = SkillBuilds.SupportsOffsetTarget(build.skill) ? new {
+                    anchors = Enum.GetNames(typeof(AimAnchor)), directions = Enum.GetNames(typeof(AimDirection)), maxMeters = SkillBuilds.MaxAimOffset
+                } : null,
                 sensors = Strategy.AvailableSensors(build), sentence
             });
             float deadline = Time.realtimeSinceStartup + DeadlineSeconds;

@@ -14,6 +14,14 @@ namespace Pomapy
             var enemy = State.seats[1 - p];
             switch (decision.actual)
             {
+                case Move.GoTo:
+                    if (decision.waypoint.HasValue)
+                    {
+                        var target = decision.waypoint.Value;
+                        float remaining = Mathf.Max(0f, Vector2.Distance(start, target) - decision.waypointStopDistance);
+                        end = Vector2.MoveTowards(start, target, Mathf.Min(step, remaining));
+                    }
+                    return true;
                 case Move.AdvanceLeft:
                 case Move.AdvanceRight:
                     if (gap > .00001f)

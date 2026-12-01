@@ -5,6 +5,8 @@ namespace Pomapy
 {
     public enum SkillBuild { Basic, Flame, Tide, Lightning, Pyromancer, FireField, Frost, Grove, Knight }
     public enum SkillTarget { Enemy, Lead, Self, Between, EnemyLeft, EnemyRight }
+    public enum AimAnchor { Self, Enemy, Between }
+    public enum AimDirection { TowardEnemy, AwayFromEnemy, Left, Right, EnemyTravel, EnemyTravelBack }
 
     public static class SkillBuilds
     {
@@ -22,6 +24,8 @@ namespace Pomapy
         public static bool Active(SkillBuild build) => build == SkillBuild.Pyromancer || build == SkillBuild.FireField ||
             build == SkillBuild.Frost || build == SkillBuild.Grove || build == SkillBuild.Knight;
         public static bool Projectile(SkillBuild build) => build == SkillBuild.Pyromancer || build == SkillBuild.Frost;
+        public static bool SupportsOffsetTarget(SkillBuild build) => build == SkillBuild.FireField || Projectile(build);
+        public static double MaxAimOffset => 2 * BattleSimulation.CourtRadius;
         public static SkillTarget DefaultTarget(SkillBuild build) =>
             Range(build) > 0 ? SkillTarget.Enemy : SkillTarget.Self;
 
@@ -85,7 +89,7 @@ namespace Pomapy
             SkillBuild.Flame => "붙어서 방향을 고정하고 예고 공격해",
             SkillBuild.Tide => "가만히 기다리다가 한 대 맞으면 반격해",
             SkillBuild.Lightning => "상대를 왼쪽으로 돌다가 충전되면 붙어서 때려",
-            SkillBuild.Pyromancer => "4m를 유지하며 화염탄을 던져",
+            SkillBuild.Pyromancer => "상대가 움직이는 방향으로 2m 앞에 화염탄을 던져. 안 닿으면 적 불장판을 피해 사거리까지 접근해",
             SkillBuild.FireField => "우리 사이에 불장판을 깔고, 다시 쓸 때까지 오른쪽 뒤로 빠져",
             SkillBuild.Frost => "서리창을 던지고 재사용을 기다리는 동안 거리를 벌려",
             SkillBuild.Grove => "체력이 70% 아래면 치유 지대를 깔아. 지대가 남아 있으면 안으로 돌아가서 기다리고, 그 밖에는 붙어서 싸워",

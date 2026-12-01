@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using UnityEngine;
 
 namespace Pomapy
 {
@@ -13,21 +14,47 @@ namespace Pomapy
         internal sealed class Memory
         {
             public int stage, entered, hits, taken;
+            public int casts, damageDealt, damageTaken;
+            public readonly int[] visits = new int[8]; // Same bound as the stage schema.
             public double? distanceOnEntry;
+            public double orbitLeftDegrees;
+            public Vector2? stageStart;
+            public readonly Dictionary<string,Vector2> savedPositions = new Dictionary<string,Vector2>(StringComparer.Ordinal);
+            public Vector2 stageForward;
+            public Waypoint lastWaypoint;
             public string reason = "작전 시작";
             public void Enter(int next, int tick, double travelled, string why)
             {
                 stage = next;
                 entered = tick;
                 distanceOnEntry = travelled;
+                orbitLeftDegrees = 0;
+                stageStart = null;
+                lastWaypoint = null;
                 hits = taken = 0;
+                casts = damageDealt = damageTaken = 0;
                 reason = why;
+            }
+
+            public Vector2? SavedPosition(string slot) =>
+                savedPositions.TryGetValue(slot, out var position) ? position : (Vector2?)null;
+
+            public void CaptureStageEntry(Observation o, string rememberSlot)
+            {
+                if (stageStart.HasValue) return;
+                visits[stage]++;
+                stageStart = o.position;
+                stageForward = (o.enemyPosition - o.position).normalized;
+                if (rememberSlot != null) savedPositions[rememberSlot] = o.position;
             }
         }
 
         internal struct Observation
         {
+            public Vector2 position, enemyPosition, previousEnemyStep;
+            public Vector2 duelStart;
             public double hpRatio, enemyHpRatio, distance, centerDistance, wallDistance, travelled;
+            public double attackCooldownSeconds, skillCooldownSeconds;
             public int tick;
             public bool recentHit, attackReady, enemyClosing, enemyWindingUp, skillReady, inSkillRange, inEnemyFire, inOwnGrove, counterReady, incomingBolt;
             public bool enemyRetreating, enemyInMeleeRange, enemyInOwnFire, ownGroveActive, enemyGuarding, recentMiss, recentDamage, projectileOnCourse;
@@ -55,8 +82,25 @@ namespace Pomapy
         static readonly Dictionary<string,Sensor> sensors = new Dictionary<string,Sensor>
         {
             ["hpRatio"] = new Sensor("내 체력 비율", "", 1, (o,m) => o.hpRatio),
+            ["stageVisits"] = new Sensor("이 작전에서 현재 단계에 진입한 횟수 (첫 진입은 1)", "회", MatchController.Limit + 1, (o,m) => m.visits[m.stage]),
+            ["stageCasts"] = new Sensor("이 단계에서 직접 시전을 시작한 횟수", "회", MatchController.Limit, (o,m) => m.casts),
+            ["stageDamageDealt"] = new Sensor("이 단계에서 실제로 깎은 상대 체력 (지속 피해 포함)", "HP", double.PositiveInfinity, (o,m) => m.damageDealt),
+            ["stageDamageTaken"] = new Sensor("이 단계에서 실제로 잃은 체력 (회복으로 차감하지 않음)", "HP", double.PositiveInfinity, (o,m) => m.damageTaken),
+            ["attackCooldownSeconds"] = new Sensor("내 근접 공격 재사용까지 남은 전투 시간", "초", MatchController.Limit / MatchController.Hz, (o,m) => o.attackCooldownSeconds),
+            ["skillCooldownSeconds"] = new Sensor("내 액티브 스킬 재사용까지 남은 전투 시간 (패시브는 비교하지 않음)", "초", MatchController.Limit / MatchController.Hz, (o,m) => o.skillCooldownSeconds),
             ["enemyHpRatio"] = new Sensor("상대 체력 비율", "", 1, (o,m) => o.enemyHpRatio),
+            ["stageOrbitLeft"] = new Sensor("이 단계에서 상대 주위를 왼쪽으로 돈 각도 (반대로 돌면 차감)", "도", MaxOrbitDegrees, (o,m) => Math.Max(0, m.orbitLeftDegrees)),
+            ["stageOrbitRight"] = new Sensor("이 단계에서 상대 주위를 오른쪽으로 돈 각도 (반대로 돌면 차감)", "도", MaxOrbitDegrees, (o,m) => Math.Max(0, -m.orbitLeftDegrees)),
             ["distance"] = new Sensor("상대와 거리", "m", Math.Sqrt(208), (o,m) => o.distance),
+            ["hasSavedPosition"] = new Sensor("이름 없이 기억한 내 기본 자리가 있음", null, 1, (o,m) => m.savedPositions.ContainsKey(DefaultPositionSlot) ? 1 : 0),
+            ["savedDistance"] = new Sensor("이름 없이 기억한 기본 자리까지 거리 (저장 전에는 모든 비교가 거짓)", "m", 2 * BattleSimulation.CourtRadius,
+                (o,m) => m.savedPositions.TryGetValue(DefaultPositionSlot, out var position) ? Vector2.Distance(o.position, position) : double.NaN),
+            ["stageStartDistance"] = new Sensor("이 단계 시작 때 내 자리까지 직선거리", "m", 2 * BattleSimulation.CourtRadius,
+                (o,m) => Vector2.Distance(o.position, m.stageStart ?? o.position)),
+            ["duelStartDistance"] = new Sensor("경기 시작 때 내 자리까지 직선거리", "m", 2 * BattleSimulation.CourtRadius,
+                (o,m) => Vector2.Distance(o.position, o.duelStart)),
+            ["waypointReached"] = new Sensor("현재 단계에서 직전에 지정한 이동 목적지의 정지 범위에 도착", null, 1,
+                (o,m) => m.lastWaypoint != null && m.lastWaypoint.Reached(o,m) ? 1 : 0),
             ["centerDistance"] = new Sensor("내 위치에서 경기장 중앙까지 직선거리", "m", BattleSimulation.CourtRadius, (o,m) => o.centerDistance),
             ["wallDistance"] = new Sensor("내 위치에서 가장 가까운 경기장 벽까지 거리", "m", BattleSimulation.CourtHalfDepth, (o,m) => o.wallDistance),
             ["stageTravel"] = new Sensor("현재 단계에서 실제로 걸어온 누적 거리", "m", double.PositiveInfinity,
@@ -104,6 +148,7 @@ namespace Pomapy
             public bool Matches(Observation o, Memory m)
             {
                 var n = sensor.read(o,m);
+                if (double.IsNaN(n)) return false;
                 switch (op)
                 {
                     case "<": return n < value;
@@ -121,15 +166,23 @@ namespace Pomapy
 
         internal sealed class Intent
         {
+            public Waypoint waypoint;
             public Move move;
             public bool band, strike;
+            public bool avoidEnemyFire;
+            public double orbitDegrees;
             public float min, max;
             public bool configuredAttack;
             public SkillTarget target;
+            public OffsetAim offsetAim;
+            public string TargetLabel => offsetAim?.Label ?? SkillBuilds.TargetLabel(target);
             public Move onOutOfRange = Move.Wait, onCooldown = Move.Wait;
 
-            public Move Choose(double distance, bool canAttack)
+            public double RemainingOrbit(double accumulatedLeft) => orbitDegrees - (move == Move.StrafeLeft ? accumulatedLeft : -accumulatedLeft);
+
+            public Move Choose(double distance, bool canAttack, double accumulatedLeft = 0)
             {
+                if (orbitDegrees > 0 && RemainingOrbit(accumulatedLeft) <= 0) return Move.Wait;
                 if (strike && canAttack) return Move.BasicAttack;
                 if (!band || move != Move.Wait) return move;
                 return distance < min ? Move.Retreat : distance > max ? Move.Approach : Move.Wait;
@@ -143,7 +196,8 @@ namespace Pomapy
             }
 
             public string Description => (band ? $"{min:0.##}~{max:0.##}m 유지" +
-                (move == Move.Wait ? "" : " + " + Label(move)) : Label(move)) +
+                (move == Move.Wait ? "" : " + " + Label(move)) : waypoint?.Description ?? Label(move)) +
+                (orbitDegrees > 0 ? $" · 이 단계에서 {orbitDegrees:0.###}도 돌면 정지" : "") +
                 (strike ? " · 사거리와 쿨다운 충족 시 기본 공격 우선" : "");
 
             public string PreviewFor(FighterBuild build)
@@ -151,14 +205,21 @@ namespace Pomapy
                 bool skill = move == Move.UseSkill;
                 string action = skill ? SkillBuilds.ActionLabel(build.skill) : Description;
                 if (!configuredAttack) return action;
-                if (skill) action += " · " + SkillBuilds.TargetLabel(target);
+                if (skill) action += " · " + TargetLabel;
 
                 string cooldown = ClosesToRange(onCooldown)
                     ? (skill ? $"{Label(onCooldown)} (근접 {build.range:0.##}m까지)" : "대기 (이미 기본 공격 사거리 안)")
                     : Label(onCooldown);
-                if (skill && target == SkillTarget.Self)
+                if (skill && (offsetAim == null ? target == SkillTarget.Self :
+                    offsetAim.anchor == AimAnchor.Self && offsetAim.meters <= SkillBuilds.Range(build.skill)))
                     return $"{action} · 상대와 거리 무관 · 재사용 중이면 {cooldown}";
 
+                if (offsetAim != null)
+                {
+                    string fallback = Label(onOutOfRange);
+                    if (ClosesToRange(onOutOfRange)) fallback += " (조준점이 닿는 자리로 이동, 자리를 찾지 못하면 대기)";
+                    return $"{action} · 조준점까지 {SkillBuilds.Range(build.skill):0.##}m를 넘으면 {fallback}, 사거리 안에서 재사용 중이면 {cooldown}";
+                }
                 float range = skill ? SkillBuilds.MaxEnemyDistance(build.skill, target) : build.range;
                 string outside = ClosesToRange(onOutOfRange) ? $"{Label(onOutOfRange)} (상대와 {range:0.##}m까지)" : Label(onOutOfRange);
                 return $"{action} · 사거리 밖이면 {outside}, 사거리 안에서 재사용 중이면 {cooldown}";
@@ -167,9 +228,10 @@ namespace Pomapy
 
         // Shared by the battle tick and the strategy reviewer's independent opening examples.
         // A caster closes only to casting range to start a skill. While it recharges, Approach uses melee range.
-        internal static Move ResolveMove(Intent intent, Move selected, FighterBuild build, Observation observation, out float approachRange)
+        internal static Move ResolveMove(Intent intent, Move selected, FighterBuild build, Observation observation, out float approachRange, out Vector2? aimApproach)
         {
             approachRange = build.range;
+            aimApproach = null;
             Move actual = selected;
             if (selected is Move.BasicAttack or Move.AimedStrike or Move.UseSkill)
             {
@@ -177,9 +239,24 @@ namespace Pomapy
                 var target = intent?.target ?? SkillBuilds.DefaultTarget(build.skill);
                 float castRange = casting ? SkillBuilds.MaxEnemyDistance(build.skill, target) : 0f;
                 bool inRange = casting ? target == SkillTarget.Self || observation.distance <= castRange + .00001 : observation.InMeleeRange(build);
+                var offset = casting ? intent?.offsetAim : null;
+                if (offset != null)
+                {
+                    var point = offset.Point(observation.position, observation.enemyPosition, observation.previousEnemyStep);
+                    inRange = Vector2.Distance(observation.position, point) <= SkillBuilds.Range(build.skill) + .00001f;
+                }
                 bool ready = casting ? observation.skillReady : observation.attackReady;
                 actual = intent?.ResolveAttack(selected, inRange, ready) ?? (inRange && ready ? selected : Move.Wait);
-                if (casting && !inRange && ClosesToRange(actual)) approachRange = castRange;
+                if (casting && !inRange && ClosesToRange(actual))
+                {
+                    if (offset != null)
+                    {
+                        approachRange = 0;
+                        aimApproach = offset.ApproachPoint(observation.position, observation.enemyPosition, observation.previousEnemyStep, SkillBuilds.Range(build.skill));
+                        return aimApproach.HasValue ? actual : Move.Wait;
+                    }
+                    approachRange = castRange;
+                }
             }
             if (ClosesToRange(actual) && observation.distance <= approachRange) return Move.Wait;
             if (actual == Move.EvadeProjectile && !observation.projectileOnCourse) return Move.Wait;
@@ -191,7 +268,7 @@ namespace Pomapy
 
         sealed class PlanRule { public Guard[] all; public Intent intent; }
         sealed class Edge { public Guard[] all; public int next; public string why; }
-        sealed class Stage { public string name; public Edge[] edges; public PlanRule[] rules; }
+        sealed class Stage { public string name, rememberSlot; public Edge[] edges; public PlanRule[] rules; }
         Stage[] stages;
         Edge[] interrupts;
         public bool HasStages => stages != null;
@@ -262,28 +339,99 @@ namespace Pomapy
             if (spec["target"] != null)
             {
                 Require(move == Move.UseSkill, "조준 지점은 스킬 시전에만 지정할 수 있습니다.");
-                result.target = ParseChoice<SkillTarget>(spec["target"], "조준 지점 이름을 확인하세요.");
-                Require(Array.IndexOf(SkillBuilds.SupportedTargets(build.skill), result.target) >= 0, "이 스킬이 지원하지 않는 조준 지점입니다.");
+                if (spec["target"] is JObject offset)
+                {
+                    Require(SkillBuilds.SupportsOffsetTarget(build.skill), "거리와 방향 조준은 불장판·화염탄·서리창에서 쓸 수 있습니다.");
+                    Fields(offset, "anchor", "direction", "meters");
+                    Require(IsNumber(offset["meters"]) && (double)offset["meters"] >= 0 &&
+                        (double)offset["meters"] <= SkillBuilds.MaxAimOffset, "조준 거리(m)는 0 이상, 경기장 대각선 길이 이하여야 합니다.");
+                    result.offsetAim = new OffsetAim {
+                        anchor = ParseChoice<AimAnchor>(offset["anchor"], "조준 기준 위치를 확인하세요."),
+                        direction = ParseChoice<AimDirection>(offset["direction"], "조준 방향을 확인하세요."),
+                        meters = (float)(double)offset["meters"]
+                    };
+                }
+                else
+                {
+                    result.target = ParseChoice<SkillTarget>(spec["target"], "조준 지점 이름을 확인하세요.");
+                    Require(Array.IndexOf(SkillBuilds.SupportedTargets(build.skill), result.target) >= 0, "이 스킬이 지원하지 않는 조준 지점입니다.");
+                }
             }
             var allowed = AvailableFallbacks(build);
             result.onOutOfRange = ParseFallback(spec["onOutOfRange"], allowed);
             result.onCooldown = ParseFallback(spec["onCooldown"], allowed);
+            if (result.offsetAim?.anchor == AimAnchor.Self)
+            {
+                if (result.offsetAim.meters <= SkillBuilds.Range(build.skill))
+                    Require(result.onOutOfRange == Move.Wait, "내 위치 기준으로 지정한 이 지점은 항상 시전 사거리 안입니다. 사거리 밖 대안을 생략하세요.");
+                else
+                    Require(!ClosesToRange(result.onOutOfRange), "내 위치를 따라 움직이는 사거리 밖 조준점으로는 접근할 수 없습니다. 거리를 줄이거나 다른 대안을 지정하세요.");
+            }
             Require(move != Move.UseSkill || result.target != SkillTarget.Self || result.onOutOfRange == Move.Wait,
                 "자기 위치를 조준하는 스킬은 상대와 거리가 멀어도 사용할 수 있습니다. 상대와 거리에 따라 움직이려면 distance 조건을 쓰세요.");
             return result;
         }
 
+        // Less than a half-turn can be measured in a single combat tick.
+        const double MaxOrbitDegrees = 180d * MatchController.Limit;
+
         static Intent ParseIntent(JToken token, FighterBuild build)
+        {
+            if (token is not JObject spec) return ParseCoreIntent(token, build);
+            var body = (JObject)spec.DeepClone();
+            var avoid = body["avoid"];
+            var degrees = body["degrees"];
+            body.Remove("avoid");
+            body.Remove("degrees");
+            Intent intent;
+            if (body["move"] != null)
+            {
+                Fields(body, "move");
+                Require(body["move"].Type == JTokenType.String, "move에는 이동 행동 이름을 쓰세요.");
+                intent = ParseCoreIntent(body["move"], build);
+                Require(fallbackMoves.Contains(intent.move), "move에는 대기 또는 보유한 이동 행동 이름을 쓰세요.");
+            }
+            else if (degrees != null && body.Count == 1 && body["orbit"] != null)
+            {
+                string side = body["orbit"].Type == JTokenType.String ? (string)body["orbit"] : null;
+                Require(side == "left" || side == "right", "각도 선회 방향은 left 또는 right입니다.");
+                var move = side == "left" ? Move.StrafeLeft : Move.StrafeRight;
+                Require(Permitted(move, build), "이 빌드로 선회할 수 없는 방향입니다.");
+                intent = new Intent { move = move };
+            }
+            else intent = ParseCoreIntent(body, build);
+            if (degrees != null)
+            {
+                Require(body["orbit"] != null && (intent.move is Move.StrafeLeft or Move.StrafeRight) &&
+                    IsNumber(degrees) && (double)degrees > 0 && (double)degrees <= MaxOrbitDegrees,
+                    "degrees에는 방향이 있는 선회를 마칠 각도를 양수로 지정하세요.");
+                intent.orbitDegrees = (double)degrees;
+            }
+            if (avoid != null)
+            {
+                bool canWalk = intent.band || intent.waypoint != null ||
+                    (fallbackMoves.Contains(intent.move) && intent.move != Move.Wait) ||
+                    (intent.configuredAttack && (intent.onOutOfRange != Move.Wait || intent.onCooldown != Move.Wait));
+                Require(avoid.Type == JTokenType.String && (string)avoid == "EnemyFire" && canWalk && Permitted(Move.GoTo, build),
+                    "avoid는 우회 이동이 가능한 작전에 EnemyFire로 지정하세요.");
+                intent.avoidEnemyFire = true;
+            }
+            return intent;
+        }
+
+        static Intent ParseCoreIntent(JToken token, FighterBuild build)
         {
             var result = new Intent();
             if (token.Type == JTokenType.String)
             {
                 result.move = ParseChoice<Move>(token, "빌드가 실행할 수 없는 행동입니다.");
+                Require(result.move != Move.GoTo, "목적지 이동에는 goTo 객체로 목적지를 지정하세요.");
                 Require(actions.ContainsKey(result.move) && Permitted(result.move,build), "빌드가 실행할 수 없는 행동입니다.");
                 if (result.move == Move.UseSkill) result.target = SkillBuilds.DefaultTarget(build.skill);
                 return result;
             }
             var band = token as JObject;
+            if (band?["goTo"] != null) return ParseWaypoint(band, build);
             if (band?["action"] != null) return ParseAttack(band, build);
             Require(band != null, "목표 거리는 min, max 형식입니다.");
             bool hasOrbit = band["orbit"] != null;
@@ -323,7 +471,11 @@ namespace Pomapy
             var names = new List<string>();
             foreach (var row in rows)
             {
-                Fields(row,"name","next","rules");
+                if (row is JObject stageSpec && stageSpec["remember"] != null)
+                {
+                    Fields(row,"name","next","rules","remember");
+                }
+                else Fields(row,"name","next","rules");
                 string name = row["name"].Type == JTokenType.String ? (string)row["name"] : null;
                 Require(!string.IsNullOrWhiteSpace(name) && name.Length <= 20 && !name.Any(char.IsControl) && !names.Contains(name), "단계 이름은 중복 없이 1~20자로 정하세요.");
                 names.Add(name);
@@ -335,8 +487,12 @@ namespace Pomapy
             {
                 var rules = rows[i]["rules"] as JArray;
                 Require(rules != null && rules.Count >= 1 && rules.Count <= 12, "단계 행동은 1~12개입니다.");
-                var stage = plan.stages[i] = new Stage { name = names[i], edges = ParseEdges(rows[i]["next"],names,build), rules = new PlanRule[rules.Count] };
-                preview.Add((i == 0 ? "시작 · " : "단계 · ") + stage.name);
+                var stage = plan.stages[i] = new Stage { name = names[i], rememberSlot = RememberSlot(rows[i]["remember"]),
+                    edges = ParseEdges(rows[i]["next"],names,build), rules = new PlanRule[rules.Count] };
+                string heading = (i == 0 ? "시작 · " : "단계 · ") + stage.name;
+                if (stage.rememberSlot != null) heading += stage.rememberSlot == DefaultPositionSlot
+                    ? " · 단계에 들어갈 때 내 위치를 기억" : $" · 단계에 들어갈 때 내 위치를 ‘{stage.rememberSlot}’ 자리로 기억";
+                preview.Add(heading);
                 foreach (var edge in stage.edges) preview.Add($"  {edge.why} → {names[edge.next]} 단계");
                 for (int j = 0; j < rules.Count; j++)
                 {
@@ -353,9 +509,15 @@ namespace Pomapy
                         Require(!intent.strike || (!intent.configuredAttack && Permitted(Move.BasicAttack,build) && intent.move != Move.AimedStrike && intent.move != Move.UseSkill), "기본 공격 우선을 사용할 수 없습니다.");
                     }
                     stage.rules[j] = new PlanRule { all = all, intent = intent };
-                    preview.Add($"  {Describe(all)} → {intent.PreviewFor(build)}");
+                    preview.Add($"  {Describe(all)} → {intent.PreviewFor(build)}" + (intent.avoidEnemyFire ? " · 이동 중 적 불장판 우회" : ""));
                 }
             }
+            var savedGoals = plan.stages.SelectMany(stage => stage.rules).Select(rule => rule.intent.waypoint)
+                .Where(waypoint => waypoint?.target == WaypointTarget.SavedPosition);
+            foreach (var goal in savedGoals)
+                Require(plan.stages.Any(stage => stage.rememberSlot == goal.slot),
+                    goal.slot == DefaultPositionSlot ? "기본 자리로 돌아가려면 저장할 단계에 remember:true를 지정하세요."
+                        : $"‘{goal.slot}’ 자리를 기억하도록 지정한 단계가 없습니다.");
             plan.Preview = string.Join("\n",preview);
             return plan;
         }
@@ -364,10 +526,16 @@ namespace Pomapy
         static Observation ExampleDuel(FighterBuild build, double hp, double distance, bool attackReady, bool skillReady)
         {
             double centerDistance = distance / 2;
+            var diagonal = new Vector2(BattleSimulation.CourtHalfWidth, BattleSimulation.CourtHalfDepth).normalized;
+            var position = -diagonal * (float)centerDistance;
             return new Observation {
+                position = position, enemyPosition = -position,
+                duelStart = new Vector2(-3, 0),
                 hpRatio = hp, enemyHpRatio = 1, distance = distance, centerDistance = centerDistance,
                 wallDistance = Math.Max(0, BattleSimulation.CourtHalfDepth * (1 - centerDistance / BattleSimulation.CourtRadius)),
                 enemyInMeleeRange = distance <= build.range + .00001f, attackReady = attackReady, skillReady = skillReady,
+                attackCooldownSeconds = attackReady ? 0 : Math.Max(1, build.interval / 2) / (double)MatchController.Hz,
+                skillCooldownSeconds = SkillBuilds.Active(build.skill) ? (skillReady ? 0 : SkillBuilds.Cooldown(build.skill) / (2d * MatchController.Hz)) : double.NaN,
                 inSkillRange = SkillBuilds.InRange(build.skill,distance)
             };
         }
@@ -375,12 +543,23 @@ namespace Pomapy
         string ExampleDecision(FighterBuild build, Observation o, Memory memory)
         {
             var intent = Evaluate(o, memory, out var name, out _);
-            var selected = intent.Choose(o.distance, o.attackReady && o.InMeleeRange(build));
-            var actual = ResolveMove(intent, selected, build, o, out float approachRange);
+            var selected = intent.Choose(o.distance, o.attackReady && o.InMeleeRange(build), memory.orbitLeftDegrees);
+            var actual = ResolveMove(intent, selected, build, o, out float approachRange, out var aimApproach);
+            if (actual == Move.GoTo && !intent.waypoint.NextDestination(o, memory).HasValue) actual = Move.Wait;
             string action = actual == Move.UseSkill ? SkillBuilds.ActionLabel(build.skill) : Label(actual);
-            if (actual == Move.UseSkill && intent.configuredAttack) action += " · " + SkillBuilds.TargetLabel(intent.target);
-            if (ClosesToRange(actual) && intent.configuredAttack) action += $" (상대와 {approachRange:0.##}m까지)";
+            if (actual == Move.GoTo) action = intent.waypoint.Description;
+            if (actual == Move.UseSkill && intent.configuredAttack) action += " · " + intent.TargetLabel;
+            if (actual == Move.UseSkill && intent.offsetAim != null)
+            {
+                var point = intent.offsetAim.Point(o.position, o.enemyPosition, o.previousEnemyStep);
+                action += $" (실제 조준 X {point.x:0.##}, Z {point.y:0.##}, 내 위치에서 {Vector2.Distance(o.position, point):0.##}m)";
+            }
+            if (aimApproach.HasValue) action += " (조준점이 닿는 자리까지)";
+            else if (ClosesToRange(actual) && intent.configuredAttack) action += $" (상대와 {approachRange:0.##}m까지)";
             if (intent.band && (actual == Move.StrafeLeft || actual == Move.StrafeRight)) action += " + " + intent.Description;
+            if (intent.orbitDegrees > 0 && !intent.band && actual == intent.move) action += $" (목표 {intent.orbitDegrees:0.###}도)";
+            if (intent.avoidEnemyFire && actual != Move.Wait && actual != Move.UseSkill && actual != Move.BasicAttack && actual != Move.AimedStrike)
+                action += " · 이동 중 적 불장판 우회 (통과할 곳이 없으면 대기)";
             return $"{name} · {action}";
         }
 
@@ -431,11 +610,21 @@ namespace Pomapy
             neutral.tick = 15 * MatchController.Hz;
             void Add(int stage, string situation, Observation observation)
             {
+                if (results.Count == 8) return;
                 var memory = new Memory();
                 memory.Enter(stage, observation.tick, observation.travelled, "상황 예시");
                 results.Add($"{stages[stage].name}에서 {situation} → {ExampleDecision(build, observation, memory)}");
             }
 
+            int offsetStage = Array.FindIndex(stages, stage => stage.rules.Any(rule => rule.intent.offsetAim != null));
+            if (offsetStage >= 0)
+            {
+                var o = neutral;
+                Add(offsetStage, "상대가 멈춰 있고 스킬 재사용 준비 완료", o);
+                var toward = (o.enemyPosition - o.position).normalized;
+                o.previousEnemyStep = new Vector2(-toward.y, toward.x) * (build.moveSpeed / MatchController.Hz);
+                Add(offsetStage, "같은 거리에서 상대가 내 시야의 왼쪽으로 이동, 스킬 재사용 준비 완료", o);
+            }
             int bolt = ContextStage(Move.EvadeProjectile, "incomingBolt", "projectileOnCourse");
             if (bolt >= 0)
             {
@@ -458,11 +647,13 @@ namespace Pomapy
                 var o = neutral;
                 o.hpRatio = (build.maxHp / 2) / (double)build.maxHp;
                 o.skillReady = false; // All three snapshots fit within this skill's cooldown, after the cast lock.
+                o.skillCooldownSeconds = (SkillBuilds.Cooldown(build.skill) - MatchController.Hz) / (double)MatchController.Hz;
                 o.ownGroveActive = o.inOwnGrove = true;
                 Add(grove, "내 HP가 절반 이하이고 치유 지대 안, 스킬 재사용 중", o);
                 o.inOwnGrove = false;
                 Add(grove, "같은 체력으로 내 치유 지대 밖, 지대가 아직 남아 있음", o);
                 o.ownGroveActive = false;
+                o.skillCooldownSeconds = .7;
                 Add(grove, "같은 체력에서 내 치유 지대가 사라짐, 스킬은 아직 재사용 중", o);
             }
             int fleeing = ContextStage(Move.Intercept, "enemyRetreating");
@@ -470,6 +661,7 @@ namespace Pomapy
             {
                 var o = neutral;
                 o.enemyRetreating = true;
+                o.previousEnemyStep = (o.enemyPosition - o.position).normalized * (build.moveSpeed / MatchController.Hz);
                 Add(fleeing, "직전 틱에 상대가 내게서 멀어짐", o);
             }
             int wall = ContextStage(Move.MoveToCenter, "wallDistance", "centerDistance");
@@ -477,6 +669,8 @@ namespace Pomapy
             {
                 var o = neutral;
                 o.wallDistance = .25;
+                o.position = new Vector2(5.75f, 0);
+                o.enemyPosition = new Vector2(2.75f, 0);
                 o.centerDistance = 5.75; // At (5.75, 0); opponent 3m toward the centre.
                 Add(wall, "내가 벽에서 0.25m, 중앙에서 5.75m", o);
             }
@@ -497,15 +691,21 @@ namespace Pomapy
         internal Intent Evaluate(Observation o, Memory m, out string name, out int rule)
         {
             m.distanceOnEntry ??= o.travelled;
+            m.CaptureStageEntry(o, stages[m.stage].rememberSlot);
             var global = FirstEdge(interrupts,o,m);
             var edge = global ?? FirstEdge(stages[m.stage].edges,o,m);
-            if (edge != null && (edge.next != m.stage || global == null)) m.Enter(edge.next,o.tick,o.travelled,edge.why);
+            if (edge != null && (edge.next != m.stage || global == null))
+            {
+                m.Enter(edge.next,o.tick,o.travelled,edge.why);
+                m.CaptureStageEntry(o, stages[m.stage].rememberSlot);
+            }
             var stage = stages[m.stage];
             name = stage.name;
             for (int i = 0; i < stage.rules.Length; i++)
             {
                 if (!MatchesAll(stage.rules[i].all,o,m)) continue;
                 rule = i + 1;
+                if (stage.rules[i].intent.waypoint != null) m.lastWaypoint = stage.rules[i].intent.waypoint;
                 return stage.rules[i].intent;
             }
             throw new InvalidOperationException("단계에 기본 행동이 없습니다.");

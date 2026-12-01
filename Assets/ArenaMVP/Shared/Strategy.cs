@@ -13,7 +13,7 @@ namespace Pomapy
     {
         Wait, Approach, BasicAttack, Retreat, StrafeLeft, StrafeRight, AimedStrike, UseSkill,
         DisengageLeft, DisengageRight, AdvanceLeft, AdvanceRight, Intercept, MoveToCenter,
-        ExitEnemyField, ReturnToGrove, EvadeProjectile
+        ExitEnemyField, ReturnToGrove, EvadeProjectile, GoTo
     }
 
     public sealed partial class Strategy
@@ -81,7 +81,8 @@ namespace Pomapy
             { Move.MoveToCenter, ("중앙으로 이동", "경기장 중앙으로 달려 도착하면 기다린다") },
             { Move.ExitEnemyField, ("적 불장판 벗어나기", "현재 밟고 있는 적 불장판 바깥으로 달린다. 이미 밖이면 기다린다") },
             { Move.ReturnToGrove, ("내 치유 지대로 복귀", "내 활성 치유 지대에 다시 들어간다. 이미 안이거나 지대가 사라졌으면 기다린다") },
-            { Move.EvadeProjectile, ("투사체 경로 피하기", "공개된 적 투사체 경로에서 옆으로 비킨다. 경로 밖이면 기다리며 회피 성공은 이동 속도와 남은 시간에 달렸다") }
+            { Move.EvadeProjectile, ("투사체 경로 피하기", "공개된 적 투사체 경로에서 옆으로 비킨다. 경로 밖이면 기다리며 회피 성공은 이동 속도와 남은 시간에 달렸다") },
+            { Move.GoTo, ("이동", "goTo 객체로 지정한 지점까지 일반 속도로 이동한다. 목적지와 정지 거리는 작전이 정한다") }
         };
 
         public static string Label(Move move) => actions[move].label;
@@ -97,7 +98,7 @@ namespace Pomapy
                 return Permitted(radial, build) && Permitted(side, build);
             }
             if (move == Move.ReturnToGrove && build.skill != SkillBuild.Grove) return false;
-            if (move is Move.Intercept or Move.MoveToCenter or Move.ExitEnemyField or Move.ReturnToGrove or Move.EvadeProjectile)
+            if (move is Move.Intercept or Move.MoveToCenter or Move.ExitEnemyField or Move.ReturnToGrove or Move.EvadeProjectile or Move.GoTo)
                 return Permitted(Move.Approach, build) && Permitted(Move.Retreat, build) &&
                     Permitted(Move.StrafeLeft, build) && Permitted(Move.StrafeRight, build);
             return Array.IndexOf(build.allowed, move.ToString()) >= 0;

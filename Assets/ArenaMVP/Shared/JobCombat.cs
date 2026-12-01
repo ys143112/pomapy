@@ -67,12 +67,11 @@ namespace Pomapy
             return Lead(SkillBuilds.ThrowTicks + maxFlight);
         }
 
-        void Cast(int p, Vector2 from, Vector2 enemy, Vector2 previousEnemyStep, SkillTarget aim)
+        void Cast(int p, Vector2 from, Vector2 target)
         {
             var s = State.seats[p];
             var job = s.job;
             int tick = State.combatTick;
-            var target = CastPoint(s.skill, aim, from, enemy, previousEnemyStep);
             job.fromX = from.x;
             job.fromZ = from.y;
             job.toX = target.x;
