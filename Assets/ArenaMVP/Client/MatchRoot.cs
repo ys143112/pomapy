@@ -224,7 +224,7 @@ namespace Pomapy
 
         void Publish()
         {
-            for (int i = 0; i < 2; i++) peers[i]?.Send(new Frame { state = State, seat = i, connected = Connected });
+            for (int i = 0; i < 2; i++) peers[i]?.Send(new Frame { state = State.ViewFor(i), seat = i, connected = Connected });
             dirty = false;
             snapshotTime = 0;
         }
@@ -272,8 +272,7 @@ namespace Pomapy
                     break;
 #endif
             }
-            dirty = true;
-            if (!Local) Publish();
+            dirty = true; // Update publishes once at the end of the frame, however many commands arrived.
         }
 
         void NewMatch()
