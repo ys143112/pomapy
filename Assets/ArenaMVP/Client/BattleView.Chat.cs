@@ -1,4 +1,3 @@
-using System;
 using System.Text;
 using UnityEngine;
 using UnityEngine.UI;
@@ -8,7 +7,7 @@ namespace Pomapy
     public sealed partial class BattleView
     {
         ScrollRect chatScroll;
-        Text chatHistory, chatHint;
+        Text chatHistory;
         InputField chatInput;
         string chatMatch;
         int chatLastSequence;
@@ -17,26 +16,35 @@ namespace Pomapy
         void ClearChatView()
         {
             chatScroll = null;
-            chatHistory = chatHint = null;
+            chatHistory = null;
             chatInput = null;
         }
 
         void BuildChat(float x, float y, bool canSend, int player)
         {
             const float width = 294;
-            var card = Plate(screen, "Match chat", x, y, width, canSend ? 206 : 152);
-            Label(card, "Heading", 12, 4, width - 24, 26, 17, Paper, "경기 채팅", true);
-            chatScroll = ScrollText(card, "Messages", 12, 34, width - 24, 104, 15, out chatHistory);
+            const float inset = 8;
+            const float historyHeight = 104;
+            const float inputHeight = 32;
+            float height = historyHeight + 2 * inset + (canSend ? inputHeight + inset : 0);
+            var card = Box(screen, "Match chat", x, y, width, height, new Color(.18f, .18f, .18f, .62f));
+            card.raycastTarget = false;
+            chatScroll = ScrollText(card.transform, "Messages", inset, inset, width - 2 * inset, historyHeight, 15, out chatHistory);
+            chatScroll.GetComponent<Image>().color = Color.clear;
+            chatHistory.color = Color.white;
             chatLastSequence = -1;
             if (!canSend) return;
 
-            chatInput = Field(card, "Message input", 12, 145, width - 24, 32, "", MatchController.ChatMaxLength);
+            chatInput = Field(card.transform, "Message input", inset, historyHeight + 2 * inset,
+                width - 2 * inset, inputHeight, "", MatchController.ChatMaxLength);
+            chatInput.targetGraphic.color = new Color(.45f, .45f, .45f, .55f);
             chatInput.textComponent.fontSize = 15;
-            var placeholder = Label(chatInput.transform, "Placeholder", 12, 0, width - 48, 32, 15, Muted, "메시지 입력 후 Enter");
+            chatInput.textComponent.color = Color.white;
+            var placeholder = Label(chatInput.transform, "Placeholder", 12, 0, width - 2 * inset - 24,
+                inputHeight, 15, new Color(1, 1, 1, .72f), "메시지 입력 후 Enter");
             chatInput.placeholder = placeholder;
             chatInput.ForceLabelUpdate();
             chatInput.onSubmit.AddListener(_ => SendChat(player));
-            chatHint = Label(card, "Input limits", 12, 180, 270, 21, 13, Mist);
         }
 
         void RefreshChat(MatchState state)
@@ -54,6 +62,7 @@ namespace Pomapy
             int sequence = count == 0 ? 0 : lines[count - 1].seq;
             if (sequence != chatLastSequence)
             {
+                chatScroll.transform.parent.gameObject.SetActive(chatInput || count > 0);
                 var display = new StringBuilder();
                 for (int i = 0; i < count; i++)
                 {
@@ -63,7 +72,7 @@ namespace Pomapy
                 }
                 bool followLatest = chatLastSequence <= 0 || chatScroll.verticalNormalizedPosition <= .05f
                     || chatScroll.content.rect.height <= chatScroll.viewport.rect.height;
-                FillScroll(chatScroll, chatHistory, count == 0 ? "아직 대화가 없습니다." : display.ToString(), resetPosition: false);
+                FillScroll(chatScroll, chatHistory, display.ToString(), resetPosition: false);
                 if (followLatest)
                 {
                     chatScroll.StopMovement();
@@ -71,12 +80,6 @@ namespace Pomapy
                 }
                 chatLastSequence = sequence;
             }
-
-            if (!chatInput) return;
-            bool coolingDown = Time.realtimeSinceStartupAsDouble < chatNextSend;
-            string hint = coolingDown ? "1초 간격으로 보낼 수 있습니다." :
-                $"{chatInput.text.Length}/{MatchController.ChatMaxLength} · Enter 전송";
-            if (chatHint.text != hint) chatHint.text = hint;
         }
 
         static bool ChatMessageAllowed(string text)
