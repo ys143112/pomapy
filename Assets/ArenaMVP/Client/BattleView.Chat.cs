@@ -10,7 +10,6 @@ namespace Pomapy
         ScrollRect chatScroll;
         Text chatHistory, chatHint;
         InputField chatInput;
-        Button chatSend;
         string chatMatch;
         int chatLastSequence;
         double chatNextSend;
@@ -20,7 +19,6 @@ namespace Pomapy
             chatScroll = null;
             chatHistory = chatHint = null;
             chatInput = null;
-            chatSend = null;
         }
 
         void BuildChat(float x, float y, bool canSend, int player)
@@ -32,14 +30,12 @@ namespace Pomapy
             chatLastSequence = -1;
             if (!canSend) return;
 
-            chatInput = Field(card, "Message input", 12, 145, 181, 32, "", MatchController.ChatMaxLength);
+            chatInput = Field(card, "Message input", 12, 145, width - 24, 32, "", MatchController.ChatMaxLength);
             chatInput.textComponent.fontSize = 15;
-            var placeholder = Label(chatInput.transform, "Placeholder", 12, 0, 157, 32, 15, Muted, "메시지 입력");
+            var placeholder = Label(chatInput.transform, "Placeholder", 12, 0, width - 48, 32, 15, Muted, "메시지 입력 후 Enter");
             chatInput.placeholder = placeholder;
             chatInput.ForceLabelUpdate();
-            chatSend = BindButton(Box(card, "Send chat", 199, 145, 83, 32, Gold), () => SendChat(player));
-            Label(chatSend.transform, "Label", 0, 0, 83, 32, 15, Ink, "보내기", true)
-                .alignment = TextAnchor.MiddleCenter;
+            chatInput.onSubmit.AddListener(_ => SendChat(player));
             chatHint = Label(card, "Input limits", 12, 180, 270, 21, 13, Mist);
         }
 
@@ -77,11 +73,9 @@ namespace Pomapy
             }
 
             if (!chatInput) return;
-            string message = chatInput.text.Trim();
             bool coolingDown = Time.realtimeSinceStartupAsDouble < chatNextSend;
-            chatSend.interactable = !coolingDown && ChatMessageAllowed(message);
             string hint = coolingDown ? "1초 간격으로 보낼 수 있습니다." :
-                $"{chatInput.text.Length}/{MatchController.ChatMaxLength} · 1초 간격";
+                $"{chatInput.text.Length}/{MatchController.ChatMaxLength} · Enter 전송";
             if (chatHint.text != hint) chatHint.text = hint;
         }
 

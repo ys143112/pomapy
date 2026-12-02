@@ -106,11 +106,11 @@ namespace Pomapy
             var bg = Box(parent,name,x,y,w,h,Paper);
             var text = Label(bg.transform,"Text",12,7,w-24,h-14,18,Ink);
             if (multiline) text.alignment = TextAnchor.UpperLeft;
-            var input = bg.gameObject.AddComponent<InputField>();
+            var input = multiline ? bg.gameObject.AddComponent<StrategyInputField>() : bg.gameObject.AddComponent<InputField>();
             input.targetGraphic = bg;
             input.textComponent = text;
             input.characterLimit = max;
-            input.lineType = multiline ? InputField.LineType.MultiLineNewline : InputField.LineType.SingleLine;
+            input.lineType = multiline ? InputField.LineType.MultiLineSubmit : InputField.LineType.SingleLine;
             input.text = value;
             return input;
         }
