@@ -213,6 +213,15 @@ Gemini는 입력·수정 시점에 문장을 최대 8단계의 작전으로 해�
 
 Unity **6000.3.29f1**, URP **17.3.0**. 첫 씬은 `Assets/ArenaMVP/Scenes/Arena_MVP.unity`다. 씬을 열고 Play하면 한 화면의 A/B 패널에서 에디터가 직접 Gemini를 호출한다. Windows 에디터는 **작전 해석**을 누를 때마다 Windows 사용자 환경 변수 `GEMINI_API_KEY`를 다시 읽는다. 사용자 변수가 비어 있으면 에디터 프로세스의 값을 사용한다.
 
+### 혼자 두 화면으로 테스트하기 (빌드 없이)
+
+한 화면 경기는 A·B가 같이 보여 상대 작전 비공개나 각자 화면을 확인할 수 없다. Multiplayer Play Mode로 에디터 안에서 서버 1개와 플레이어 2명을 띄운다.
+
+1. 메뉴 **Pomapy → 테스트 모드 → 두 화면 · 서버 + 추가 에디터 2개**를 고른다.
+2. 처음 한 번만 **Window → Play Mode → Scenarios**에서 `+`로 시나리오를 만들고 Editor와 추가 Editor 인스턴스 2개를 켠 뒤 선택한다.
+3. Play를 누르면 메인 에디터는 TCP 7777 서버·관전 화면, 먼저 접속한 추가 에디터가 A, 다음이 B가 된다. 실제 서버와 같은 TCP 경로를 쓰고, API 키는 메인 에디터(서버)만 쓴다.
+4. 한 화면 경기와 PlayMode 자동 테스트는 **테스트 모드 → 한 화면**으로 되돌린 뒤 실행한다.
+
 Unity 메뉴의 **Pomapy → Build Windows Client**와 **Build Windows Dedicated Server**가 각각 `Builds/Client/Pomapy.exe`, `Builds/Server/PomapyServer.exe`를 만든다. 전용 서버 빌드는 해당 에디터의 **Windows Dedicated Server Build Support** 모듈을 사용한다. 게임 입력은 uGUI와 Input System UI 모듈을 사용하고 Windows 한글 IME를 위해 Player의 Active Input Handling은 Both다.
 
 Unity Test Runner에서 `Pomapy.EditTests`는 E01–E09, D2 경계값, 잘못된 JSON, 늦은 응답, 벽에서의 도주 및 목표 거리 수렴을 검사한다. `Pomapy.PlayTests`의 씬 검사는 고정 모델 응답으로 실제 적중 자세·피해 표시, 양측 입력·확정, 3초 정지, 재개, 결과, 재시작을 검사한다. v1 자동 검사 결과는 `Logs/StrafeEditMode.xml`, `Logs/StrafePlayMode.xml`에, 빌드 로그는 `Logs/StrafeClientBuild.log`, `Logs/StrafeServerBuild.log`에 있다.

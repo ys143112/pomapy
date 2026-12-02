@@ -37,6 +37,22 @@ namespace Pomapy
         public string Status => client?.Status ?? "";
         public bool Connecting => client?.Connecting ?? false;
 
+#if UNITY_EDITOR
+        public const string TwoScreenTestKey = "Pomapy.TwoScreenTest";
+        // shortcut: recognises Multiplayer Play Mode's additional editors by their Library/VP project folder; switch to CurrentPlayer.IsMainEditor if that layout changes.
+        static bool AdditionalEditor => Application.dataPath.Replace('\\', '/').Contains("/Library/VP/");
+
+        // The additional editors can enter Play before the main editor listens, so retry for a while.
+        IEnumerator JoinLocalServer()
+        {
+            for (int i = 0; i < 30 && client?.State == null; i++)
+            {
+                if (client == null || !client.Connecting) Connect("127.0.0.1", Port);
+                yield return new WaitForSecondsRealtime(1);
+            }
+        }
+#endif
+
         static string Option(string name)
         {
             string[] args = Environment.GetCommandLineArgs();
@@ -60,12 +76,23 @@ namespace Pomapy
             }
             catch (Exception e) { listener?.Dispose(); listener = null; Debug.LogError(e.Message); Application.Quit(1); }
 #elif UNITY_EDITOR
-            if (Option("-connect") == null)
+            if (Option("-connect") != null) Connect(Option("-connect"), Port);
+            else if (UnityEditor.EditorPrefs.GetBool(TwoScreenTestKey, false))
+            {
+                // Two-screen test (Pomapy → 테스트 모드): the main editor serves and watches, Multiplayer Play Mode's additional editors join as A and B.
+                if (AdditionalEditor) StartCoroutine(JoinLocalServer());
+                else
+                {
+                    server = NewServer(local: false);
+                    listener = new TcpSeatListener(Port, server);
+                    Debug.Log("Pomapy 두 화면 테스트 · 서버 TCP " + Port + " · 추가 에디터 2개가 A·B로 접속합니다.");
+                }
+            }
+            else
             {
                 Local = true;
                 server = NewServer(local: true);
             }
-            else Connect(Option("-connect"), Port);
 #else
             if (Option("-connect") != null) Connect(Option("-connect"), Port);
 #endif
