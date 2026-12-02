@@ -22,6 +22,7 @@ namespace Pomapy
         public int seat, connected;
         public MatchState state;
         public BattleEvent[] events; // what the battle decided since the previous frame
+        public ChatLine[] chat;      // chat lines accepted since the previous frame
     }
 
     // Transport port: one seat's outgoing channel. ArenaWire (TCP) today; an NGO adapter could replace it.

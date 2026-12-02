@@ -94,18 +94,27 @@ namespace Pomapy
 
         // Recent battle events for a local screen; remote screens get them in each Frame.
         public readonly EventLog Events = new EventLog();
+        public readonly ChatLog Chat = new ChatLog();
 
         void Publish()
         {
             var events = match.TakeEvents();
+            var chat = match.TakeChat();
             Events.Add(events);
-            for (int i = 0; i < 2; i++) peers[i]?.Send(new Frame { state = State.ViewFor(i), seat = i, connected = Connected, events = events });
+            Chat.Add(State.matchId, chat);
+            for (int i = 0; i < 2; i++) peers[i]?.Send(new Frame { state = State.ViewFor(i), seat = i, connected = Connected, events = events, chat = chat });
             dirty = false;
             snapshotTime = 0;
         }
 
         public void Handle(Command c)
         {
+            // Chat belongs to the match, not a phase: accept it across phase changes of the same match.
+            if (c.kind == "chat")
+            {
+                if (Connected == 2 && c.matchId == State.matchId && match.Chat(c.playerId, c.text, Time.realtimeSinceStartupAsDouble)) dirty = true;
+                return;
+            }
             if (Connected != 2 || !match.Current(c.matchId, c.phaseId) || c.playerId < 0 || c.playerId > 1) return;
             int p = c.playerId;
             switch (c.kind)
