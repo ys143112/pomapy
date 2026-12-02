@@ -60,9 +60,21 @@ namespace Pomapy
                             WaypointDirection.Back => -forward,
                             _ => forward
                         };
-                        return BattleSimulation.InsideCourt(memory.stageStart.Value + offset * meters);
+                        // Shorten the walk at the first wall so the original bearing stays fixed.
+                        var start = memory.stageStart.Value;
+                        float length = Mathf.Min(meters, Mathf.Min(
+                            DistanceToWall(start.x, offset.x, BattleSimulation.CourtHalfWidth),
+                            DistanceToWall(start.y, offset.y, BattleSimulation.CourtHalfDepth)));
+                        return BattleSimulation.InsideCourt(start + offset * length);
                     default: throw new InvalidOperationException("알 수 없는 이동 목표입니다.");
                 }
+            }
+
+            static float DistanceToWall(float origin, float direction, float halfExtent)
+            {
+                if (direction == 0f) return float.PositiveInfinity;
+                float boundary = Mathf.Sign(direction) * halfExtent;
+                return Mathf.Max(0f, (boundary - origin) / direction);
             }
 
             public bool Reached(Observation o, Memory memory)

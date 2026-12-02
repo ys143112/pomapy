@@ -297,7 +297,8 @@ namespace Pomapy
                 {
                     Require(IsNumber(t[2]) && new[]{"<","<=",">",">=","==","!="}.Contains(op), "숫자 비교를 확인하세요.");
                     value = (double)t[2];
-                    Require(value >= 0 && value <= sensor.Maximum(build) && (sensor.unit != "회" || value == Math.Truncate(value)), "전술 조건 값이 범위를 벗어났습니다.");
+                    Require(value >= 0 && !double.IsInfinity(value) && value <= sensor.Maximum(build) &&
+                        (sensor.unit != "회" || value == Math.Truncate(value)), "전술 조건 값이 범위를 벗어났습니다.");
                 }
                 return new Guard { sensor = sensor, op = op, value = value };
             }).ToArray();
