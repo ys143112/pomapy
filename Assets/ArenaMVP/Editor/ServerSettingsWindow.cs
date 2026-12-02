@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using Pomapy;
 using UnityEditor;
 using UnityEngine;
@@ -32,6 +33,14 @@ public sealed class ServerSettingsWindow : EditorWindow
         }
         reveal = EditorGUILayout.Toggle("키 보이기", reveal);
         EditorGUILayout.LabelField("현재 모델", GeminiClient.Model);
+        bool trace = values.TryGetValue(ServerSettings.StrategyTraceKey, out var traceSetting)
+            ? bool.TryParse(traceSetting, out bool enabled) && enabled : ServerSettings.StrategyTraceEnabled;
+        values[ServerSettings.StrategyTraceKey] = EditorGUILayout.Toggle("작전 해석 상세 로그", trace).ToString();
+        EditorGUILayout.HelpBox("켜고 저장하면 다음 해석부터 입력 문장과 모델 응답을 서버에 기록합니다.", MessageType.Info);
+        using (new EditorGUI.DisabledScope(!Directory.Exists(ServerSettings.StrategyTraceDirectory)))
+        {
+            if (GUILayout.Button("작전 해석 로그 폴더 열기")) EditorUtility.RevealInFinder(ServerSettings.StrategyTraceDirectory);
+        }
         using (new EditorGUILayout.HorizontalScope())
         {
             if (GUILayout.Button("저장"))

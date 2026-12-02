@@ -179,11 +179,13 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
         {
             cancelled ??= () => false;
             if (cancelled()) yield break;
+            var trace = StrategyTrace.Start(sentence, build, model);
             var actions = Strategy.AvailableActions(build);
             bool activeSkill = SkillBuilds.Active(build.skill);
             var simple = SimpleOrderPlan(sentence, build, activeSkill, actions);
             if (simple != null)
             {
+                trace?.Write("Accepted", new { source = "LocalSimpleOrder", json = simple.Json });
                 finish(simple.Json, null);
                 yield break;
             }
@@ -192,7 +194,9 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
             {
                 var dodgePlan = JObject.Parse(DodgeAndReturnPlan);
                 if (activeSkill) dodgePlan["skillPolicy"] = "Auto";
-                finish(Strategy.Parse(dodgePlan.ToString(Formatting.None), build).Json, null);
+                string json = Strategy.Parse(dodgePlan.ToString(Formatting.None), build).Json;
+                trace?.Write("Accepted", new { source = "LocalDodgeAndReturn", json });
+                finish(json, null);
                 yield break;
             }
             string input = JsonConvert.SerializeObject(new {
@@ -217,12 +221,14 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
             bool repaired = false;
             string draftSchema = ResponseSchema(activeSkill, false).ToString(Formatting.None);
             string reviewSchema = ResponseSchema(activeSkill, true).ToString(Formatting.None);
+            string modelPhase = "Draft";
             while (true)
             {
                 string draft = null, failure = null;
                 yield return model.Generate(system,instruction,deadline,cancelled,(j,e) => { draft=j; failure=e; },
                     reviewedCandidate == null ? draftSchema : reviewSchema);
-                if (cancelled()) yield break;
+                if (cancelled()) { trace?.Write("Cancelled", new { phase = modelPhase }); yield break; }
+                trace?.ModelResponse(modelPhase, draft, failure);
                 if (failure != null) { finish(null,failure); yield break; }
                 string validationError = null;
                 bool invalidJson = false;
@@ -259,6 +265,7 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
                 }
                 if (validationError != null)
                 {
+                    trace?.Write("ValidationFailed", new { phase = modelPhase, validationError, invalidJson, retry = !repaired });
                     if (repaired)
                     {
                         Debug.LogWarning("작전 검증 실패 · " + validationError);
@@ -268,6 +275,7 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
                         yield break;
                     }
                     repaired = true;
+                    modelPhase = "Repair";
                     system = Contract;
                     instruction = JsonConvert.SerializeObject(new {
                         request = JObject.Parse(input), invalidDraft = draft?.Substring(0,Math.Min(16384,draft.Length)),
@@ -277,10 +285,14 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
                 }
                 if (verified || plan == null || reviewedCandidate != null)
                 {
-                    finish(verified ? reviewedCandidate : plan?.Json ?? draft,null);
+                    string json = verified ? reviewedCandidate : plan?.Json ?? draft;
+                    trace?.Write(plan == null && !verified ? "Unsupported" : "Accepted", new { source = modelPhase, json });
+                    finish(json,null);
                     yield break;
                 }
                 reviewedCandidate = plan.Json;
+                modelPhase = "Review";
+                trace?.Write("ValidatedDraft", new { json = plan.Json, preview = plan.Preview });
                 system = Contract + @"
 지금은 작전 검토 단계다. 원문 각 절(이동 목표/공격/거리/금지/쿨다운/단계 전환)을 검증된 미리보기와 openingExamples에 대조한다.
 액티브 스킬의 기본 자동 사용과 명시 조건·금지를 skillPolicy로 구별한다. openingExamples와 contextExamples의 행동은 규칙의 기본 행동이며, Auto 시전은 실행기가 이 행동 위에서 별도로 판단한다.
