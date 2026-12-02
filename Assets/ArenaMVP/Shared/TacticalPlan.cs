@@ -59,8 +59,8 @@ namespace Pomapy
             public Vector2 duelStart;
             public double hpRatio, enemyHpRatio, distance, centerDistance, wallDistance, travelled;
             public double attackCooldownSeconds, skillCooldownSeconds;
-            public int hp, enemyHp, incomingProjectileDamage;
-            public bool activeSkillsAllowed, enemyFirePulseDue;
+            public int enemyHp;
+            public bool activeSkillsAllowed;
             public int tick;
             public bool recentHit, attackReady, enemyClosing, enemyWindingUp, skillReady, inSkillRange, inEnemyFire, inOwnGrove, counterReady, incomingBolt;
             public bool enemyRetreating, enemyInMeleeRange, enemyInOwnFire, ownGroveActive, enemyGuarding, recentMiss, recentDamage, projectileOnCourse;
@@ -594,7 +594,7 @@ namespace Pomapy
                 duelStart = new Vector2(-3, 0),
                 hpRatio = hp, enemyHpRatio = 1, distance = distance, centerDistance = centerDistance,
                 wallDistance = Math.Max(0, BattleSimulation.CourtHalfDepth * (1 - centerDistance / BattleSimulation.CourtRadius)),
-                hp = (int)Math.Ceiling(build.maxHp * hp), enemyHp = build.maxHp, enemyInMeleeRange = distance <= build.range + .00001f,
+                enemyHp = build.maxHp, enemyInMeleeRange = distance <= build.range + .00001f,
                 attackReady = attackReady, skillReady = skillReady,
                 attackCooldownSeconds = attackReady ? 0 : Math.Max(1, build.interval / 2) / (double)MatchController.Hz,
                 skillCooldownSeconds = SkillBuilds.Active(build.skill) ? (skillReady ? 0 : SkillBuilds.Cooldown(build.skill) / (2d * MatchController.Hz)) : double.NaN,
@@ -662,8 +662,7 @@ namespace Pomapy
             bool Uses(Guard[] guards) => guards.Any(guard => watched.Contains(guard.sensor));
             if (interrupts.Any(edge => Uses(edge.all))) return 0;
             return Array.FindIndex(stages, stage => stage.edges.Any(edge => Uses(edge.all)) || stage.rules.Any(rule =>
-                Uses(rule.all) || rule.intent.move == move || rule.intent.onCooldown == move || rule.intent.onOutOfRange == move ||
-                rule.intent.utility?.AllowsHazardResponse(move) == true));
+                Uses(rule.all) || rule.intent.move == move || rule.intent.onCooldown == move || rule.intent.onOutOfRange == move));
         }
 
         // Independent mid-fight examples: 3m apart, self free to act, no stage history.
@@ -696,7 +695,6 @@ namespace Pomapy
                 var o = neutral;
                 o.incomingBolt = o.projectileOnCourse = true;
                 o.incomingFrost = o.frostOnCourse = true;
-                o.incomingProjectileDamage = SkillBuilds.FrostDamage;
                 Add(bolt, "상대 서리창의 남은 탄도가 내 위치를 지남", o);
                 o.projectileOnCourse = false;
                 o.frostOnCourse = false;
@@ -707,7 +705,6 @@ namespace Pomapy
             {
                 var o = neutral;
                 o.inEnemyFire = true;
-                o.enemyFirePulseDue = true;
                 Add(field, "내 발밑에 상대 불장판이 깔려 첫 피해를 앞둠", o);
             }
             int grove = ContextStage(Move.ReturnToGrove, "ownGroveActive", "inOwnGrove");

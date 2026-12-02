@@ -53,10 +53,6 @@ namespace Pomapy
             }) + " · " + string.Join(", ", candidates.Select(CandidateLabel)) +
                 (preferredDistance.HasValue ? $" · 선호 거리 {preferredDistance.Value:0.##}m" : "");
 
-            public bool AllowsHazardResponse(Move move) =>
-                (move == Move.EvadeProjectile && Array.IndexOf(candidates, MovementCandidate.EvadeProjectile) >= 0) ||
-                (move == Move.ExitEnemyField && Array.IndexOf(candidates, MovementCandidate.ExitEnemyField) >= 0);
-
             public MovementDecision Choose(FighterBuild build, Observation view, MovementCandidate? previous)
             {
                 float ranged = view.activeSkillsAllowed ? SkillBuilds.Range(build.skill) : 0;
@@ -79,16 +75,6 @@ namespace Pomapy
                     float? retreatStop = null;
                     switch (candidate)
                     {
-                        case MovementCandidate.EvadeProjectile:
-                            if (!view.projectileOnCourse) continue;
-                            move = Move.EvadeProjectile;
-                            score = DangerScore(view.incomingProjectileDamage, view.hp, 7);
-                            break;
-                        case MovementCandidate.ExitEnemyField:
-                            if (!view.inEnemyFire) continue;
-                            move = Move.ExitEnemyField;
-                            score = DangerScore(SkillBuilds.FieldDamage, view.hp, view.enemyFirePulseDue ? 6 : 0);
-                            break;
                         case MovementCandidate.BasicAttack:
                             if (!view.attackReady || !view.InMeleeRange(build)) continue;
                             move = Move.BasicAttack;
@@ -119,23 +105,10 @@ namespace Pomapy
                 }
                 return best;
             }
-
-            float DangerScore(int damage, int remainingHp, float urgency)
-            {
-                float threat = Mathf.Clamp01(damage / (float)Mathf.Max(1, remainingHp));
-                float priority = style switch {
-                    MovementStyle.Cautious => 120,
-                    MovementStyle.Aggressive => 75,
-                    _ => 96
-                };
-                return priority + (35 * threat) + urgency;
-            }
         }
 
         static string CandidateLabel(MovementCandidate candidate) => candidate switch {
             MovementCandidate.KeepDistance => "거리 유지",
-            MovementCandidate.EvadeProjectile => Label(Move.EvadeProjectile),
-            MovementCandidate.ExitEnemyField => Label(Move.ExitEnemyField),
             MovementCandidate.BasicAttack => Label(Move.BasicAttack),
             MovementCandidate.Approach => Label(Move.Approach),
             _ => Label(Move.Wait)
@@ -143,8 +116,6 @@ namespace Pomapy
 
         static bool Permitted(MovementCandidate candidate, FighterBuild build) => candidate switch {
             MovementCandidate.KeepDistance => Permitted(Move.Approach, build) && Permitted(Move.Retreat, build),
-            MovementCandidate.EvadeProjectile => Permitted(Move.EvadeProjectile, build),
-            MovementCandidate.ExitEnemyField => Permitted(Move.ExitEnemyField, build),
             MovementCandidate.BasicAttack => Permitted(Move.BasicAttack, build),
             MovementCandidate.Approach => Permitted(Move.Approach, build),
             _ => true
@@ -152,8 +123,13 @@ namespace Pomapy
 
         static readonly MovementCandidate[] movementCandidates = (MovementCandidate[])Enum.GetValues(typeof(MovementCandidate));
 
+        // Keep reading old plans that listed automatic evasion; only explicit rules can evade now.
+        static bool IsLegacyEvasion(MovementCandidate candidate) =>
+            candidate is MovementCandidate.EvadeProjectile or MovementCandidate.ExitEnemyField;
+
         public static string[] AvailableUtilityMoves(FighterBuild build) =>
-            movementCandidates.Where(candidate => Permitted(candidate, build)).Select(candidate => candidate.ToString()).ToArray();
+            movementCandidates.Where(candidate => !IsLegacyEvasion(candidate) && Permitted(candidate, build))
+                .Select(candidate => candidate.ToString()).ToArray();
 
         static MovementUtility ParseMovementUtility(JToken token, FighterBuild build)
         {
@@ -165,8 +141,12 @@ namespace Pomapy
             Require(array != null && array.Count >= 2 && array.Count <= movementCandidates.Length,
                 "상황 판단에 사용할 후보를 두 개 이상 지정하세요.");
             var candidates = array.Select(item => ParseChoice<MovementCandidate>(item, "알 수 없는 상황 판단 후보입니다.")).ToArray();
-            Require(candidates.Distinct().Count() == candidates.Length && candidates.All(candidate => Permitted(candidate, build)),
-                "중복 후보 또는 빌드가 실행할 수 없는 후보가 있습니다.");
+            Require(candidates.Distinct().Count() == candidates.Length,
+                "상황 판단 후보가 중복되었습니다.");
+            candidates = candidates.Where(candidate => !IsLegacyEvasion(candidate)).ToArray();
+            Require(candidates.All(candidate => Permitted(candidate, build)),
+                "빌드가 실행할 수 없는 후보가 있습니다.");
+            if (candidates.Length == 0) candidates = new[] { MovementCandidate.Wait };
             float? preferred = null;
             if (distance != null)
             {
