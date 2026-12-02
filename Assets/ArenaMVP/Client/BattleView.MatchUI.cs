@@ -14,6 +14,8 @@ namespace Pomapy
             separation = Label(distance,"Metres",0,0,142,32,15,Paper);
             separation.alignment = TextAnchor.MiddleCenter;
             DamageLabels();
+            if (root.MySeat is 0 or 1)
+                BuildChat(32, 538, true, root.MySeat);
             for (int p = 0; p < 2; p++)
             {
                 if (!root.Local && p != root.MySeat) continue;
@@ -34,6 +36,8 @@ namespace Pomapy
         {
             var s = root.State;
             bool initial = s.phase == Phase.InitialInput;
+            if (!initial && root.MySeat is (0 or 1))
+                BuildChat(32, 538, true, root.MySeat);
             var band = Plate(screen,"Phase",32,133,1216,53);
             Icon(band,initial ? Symbol.Quill : Symbol.Pause,18,13,26,Gold);
             Label(band,"Heading",56,4,257,43,24,Paper,initial ? "첫 작전 작성" : "전투 일시정지",true);
@@ -66,20 +70,21 @@ namespace Pomapy
                         root.Send(player,"keep",rev);
                     });
                 panel.field = Field(card,"Sentence",17,166,562,66,f.text,300,true);
-                var placeholder = Label(panel.field.transform,"Placeholder",12,7,538,52,17,Muted,"상황과 원하는 행동을 적어 주세요.");
+                var placeholder = Label(panel.field.transform,"Placeholder",12,7,538,52,17,Muted,"상황과 원하는 행동을 적고 Enter를 누르세요.");
                 placeholder.alignment = TextAnchor.UpperLeft;
                 panel.field.placeholder = placeholder;
                 // InputField.text was initialized before assigning the placeholder.
                 panel.field.ForceLabelUpdate();
-                panel.interpret = ActionButton(card,"해석하기","작전 해석",17,241,562,39,Symbol.Quill,() => {
-                    int rev = Math.Max(sent[player],root.State.seats[player].revision)+1;
-                    sent[player] = rev;
-                    root.Send(player,"interpret",rev,panel.field.text.Trim());
-                });
+                panel.interpret = ActionButton(card,"해석하기","작전 해석",17,241,562,39,Symbol.Quill,() => InterpretDraft(player, panel));
+                panel.field.onSubmit.AddListener(_ => InterpretDraft(player, panel));
                 Label(card,"Preview heading",17,286,562,26,16,SeatColor(p),"해석된 행동 순서",true);
                 panel.scroll = ScrollText(card,"Rules",17,316,562,102,16,out panel.preview);
-                panel.confirm = ActionButton(card,"검증된 전략 확정","작전 확정",17,430,562,40,Symbol.Check,
-                    () => root.Send(player,"confirm",root.State.seats[player].revision),true);
+                panel.confirm = ActionButton(card,"검증된 전략 확정","작전 확정",17,430,562,40,Symbol.Check,() => {
+                    var seat = root.State.seats[player];
+                    if (seat.interprets >= MatchController.InterpretsPerPhase && panel.field.text.Trim() != seat.text)
+                        panel.field.text = seat.text;
+                    else root.Send(player,"confirm",seat.revision);
+                },true);
                 panel.title = Label(card,"Peer",17,473,562,23,14,Mist);
             }
         }
@@ -88,38 +93,55 @@ namespace Pomapy
         {
             return ActionButton(card,label,label,17+slot*189,92,184,34,symbol,() => {
                 panel.field.text = sentence;
-                panel.field.ActivateInputField();
-                panel.field.caretPosition = sentence.Length;
+                ((StrategyInputField)panel.field).FocusAtEnd();
             });
+        }
+
+        bool CanInterpret(int player, Seat seat, string text) => !seat.ready && sent[player] <= seat.revision &&
+            seat.interprets < MatchController.InterpretsPerPhase && (!seat.pending || text != seat.text) && text.Length > 0;
+
+        void InterpretDraft(int player, Panel panel)
+        {
+            var state = root.State;
+            if (state == null || state.phase is not (Phase.InitialInput or Phase.Editing) || panels[player] != panel) return;
+            var seat = state.seats[player];
+            string text = panel.field.text.Trim();
+            if (!CanInterpret(player, seat, text)) return;
+            int revision = seat.revision + 1;
+            sent[player] = revision;
+            root.Send(player, "interpret", revision, text);
         }
 
         void UpdatePanel(int p,Seat f,Seat other)
         {
             var ui = panels[p];
-            bool same = ui.field.text.Trim() == f.text;
+            string text = ui.field.text.Trim();
+            bool same = text == f.text;
             bool awaiting = sent[p] > f.revision;
             int left = MatchController.InterpretsPerPhase - f.interprets;
             bool exhausted = left <= 0 && !f.pending && !awaiting;
-            // Out of interpretations: put the last interpreted sentence back so its draft stays confirmable.
-            if (exhausted && !same) { ui.field.text = f.text; same = true; }
-            ui.field.interactable = !f.ready && !exhausted;
+            bool restore = exhausted && !same && f.valid;
+            ui.field.interactable = !f.ready;
             foreach (var button in ui.examples) button.interactable = !f.ready && !exhausted;
             if (ui.keep) ui.keep.interactable = !f.ready && !awaiting;
-            ui.interpret.interactable = !f.ready && !awaiting && !exhausted && (!same || !f.pending) && !string.IsNullOrWhiteSpace(ui.field.text);
+            ui.interpret.interactable = CanInterpret(p, f, text);
             Caption(ui.interpret,exhausted ? "해석 횟수 소진" : $"작전 해석  ·  남은 {Math.Max(0,left)}회");
-            ui.confirm.interactable = !f.ready && same && !awaiting && f.valid && !f.pending;
+            ui.confirm.interactable = !f.ready && (same || restore) && !awaiting && f.valid && !f.pending;
             string preview = awaiting || (same && f.pending) ? "작전을 해석하고 있습니다…" :
-                !same ? "작전 해석을 누르면 예상 행동을 확인할 수 있습니다." :
+                restore ? "해석 횟수를 모두 사용했습니다. 마지막으로 검증된 문장을 복원할 수 있습니다." :
+                !same ? "Enter 또는 작전 해석 버튼으로 예상 행동을 확인할 수 있습니다." :
                 f.error != "" ? f.error : f.preview != "" ? f.preview : "작전을 입력하거나 위에서 예시를 선택하세요.";
             ui.preview.color = same && !awaiting && !f.pending && f.error != "" ? Gold : Paper;
             FillScroll(ui.scroll,ui.preview,preview);
-            Caption(ui.confirm,f.ready ? "확정 완료  ·  상대 대기 중" : "작전 확정");
+            Caption(ui.confirm,f.ready ? "확정 완료  ·  상대 대기 중" : restore ? "마지막으로 해석한 문장 복원" : "작전 확정");
             ui.title.text = other.ready ? "상대가 작전을 확정했습니다." : "상대가 작전을 작성하고 있습니다.";
         }
 
         void ResultScreen()
         {
             var s = root.State;
+            if (root.MySeat is 0 or 1)
+                BuildChat(32, 363, false, root.MySeat);
             var card = Plate(screen,"Result",32,493,1216,205);
             Icon(card,Symbol.Trophy,21,16,44,Gold);
             Label(card,"Time",79,7,735,23,15,Gold,"경기 결과    /    "+Clock(s.combatTick),true);

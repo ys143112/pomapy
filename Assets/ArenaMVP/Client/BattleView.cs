@@ -150,6 +150,7 @@ namespace Pomapy
                 Array.Clear(edit,0,2);
                 Array.Clear(sent,0,2);
                 Array.Clear(badges,0,2);
+                ClearChatView();
                 if (s == null) JoinScreen();
                 else
                 {
@@ -182,6 +183,7 @@ namespace Pomapy
             }
             time.text = s.phase == Phase.AnimalSelection ? "출전 준비" :
                 Clock(s.combatTick) + " / " + Clock(MatchController.Limit);
+            RefreshChat(s);
             FrameArena(s);
             float finishTicks = s.phase == Phase.Finished ? (Time.unscaledTime - finishTime) * MatchController.Hz : 0;
             battleEffects.Show(s, finishTicks, fighters[0].parent);
