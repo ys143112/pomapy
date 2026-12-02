@@ -4,7 +4,7 @@
 
 ## 새 세션과 팀원 인계
 
-**현재 Unity판**은 동물 6종과 스킬 빌드 9종을 지원한다. 두 사람이 동물·빌드를 선택하고 Gemini가 해석한 작전을 확인하면 자동 전투가 시작된다. 수정 요청자의 기회만 차감되며, 양쪽이 확정할 때까지 전투 시계·체력·위치·쿨다운이 멈춘다. 서버가 초당 50번 전투를 계산한다. 추격·선회·후퇴는 동물별 기본 이동 속도를 함께 쓰고, 양쪽이 살아서 90초에 도달하면 무승부다.
+**현재 Unity판**은 동물 6종과 스킬 빌드 9종을 지원한다. 두 사람이 동물·빌드를 선택하고 Gemini의 선택으로 서버가 만든 작전을 확인하면 자동 전투가 시작된다. 수정 요청자의 기회만 차감되며, 양쪽이 확정할 때까지 전투 시계·체력·위치·쿨다운이 멈춘다. 서버가 초당 50번 전투를 계산한다. 추격·선회·후퇴는 동물별 기본 이동 속도를 함께 쓰고, 양쪽이 살아서 90초에 도달하면 무승부다.
 
 ### 코드에서 먼저 볼 곳
 
@@ -12,7 +12,7 @@
 |---|---|
 | 첫 씬과 전용 서버·클라이언트 빌드 | [Arena_MVP.unity](Assets/ArenaMVP/Scenes/Arena_MVP.unity), [ArenaBuild.cs](Assets/ArenaMVP/Editor/ArenaBuild.cs) |
 | 접속·명령·상태 전송 | [MatchRoot.cs](Assets/ArenaMVP/Scripts/MatchRoot.cs), [ArenaWire.cs](Assets/ArenaMVP/Scripts/ArenaWire.cs). 서버가 양측 좌석과 명령을 확인하고 TCP로 경기 상태를 보낸다. |
-| 자연어에서 실행 가능한 작전으로 | [StrategyCompiler.cs](Assets/ArenaMVP/Scripts/StrategyCompiler.cs), [Strategy.cs](Assets/ArenaMVP/Scripts/Strategy.cs), [TacticalPlan.cs](Assets/ArenaMVP/Scripts/TacticalPlan.cs). 해석 결과를 검증한 뒤 확정된 작전만 적용한다. |
+| 자연어에서 실행 가능한 작전으로 | [StrategyCompiler.cs](Assets/ArenaMVP/Server/StrategyCompiler.cs), [Strategy.cs](Assets/ArenaMVP/Shared/Strategy.cs), [TacticalPlan.cs](Assets/ArenaMVP/Shared/TacticalPlan.cs). 해석 결과를 검증한 뒤 확정된 작전만 적용한다. |
 | 전투 판정과 빌드 | [MatchController.cs](Assets/ArenaMVP/Scripts/MatchController.cs)의 `Step()`, [JobCombat.cs](Assets/ArenaMVP/Scripts/JobCombat.cs), [SkillBuilds.cs](Assets/ArenaMVP/Scripts/SkillBuilds.cs), [동물 데이터](Assets/ArenaMVP/Data). |
 | 체력·동작·3D 연출 | [BattleView.cs](Assets/ArenaMVP/Scripts/BattleView.cs), [AnimalBattlePose.cs](Assets/ArenaMVP/Scripts/AnimalBattlePose.cs), [BattleEffects.cs](Assets/ArenaMVP/Scripts/BattleEffects.cs). 클라이언트는 서버가 보낸 상태를 화면에 그린다. |
 
@@ -42,9 +42,9 @@
 
 ## 두 PC에서 시작하기
 
-동물 선택이 포함된 클라이언트와 전용 서버는 같은 소스로 빌드한다. 이전 전략 v2 배포본은 `Builds/V2/Pomapy-Client-Windows-x64.zip`과 `Builds/V2/Pomapy-Server-Windows-x64.zip`이다. 각각 압축을 풀면 아래 경로가 생긴다.
+동물 선택이 포함된 클라이언트와 전용 서버는 같은 소스로 빌드한다. 이 모델 비교판을 사용하려면 이 브랜치에서 전용 서버를 빌드한다. 기존 `Builds/V2`는 이전 빌드다.
 
-1. 서버 PC에 빌드의 **Server 폴더 전체**를 둔다. 서버 프로세스가 읽을 수 있는 환경 변수에 Google Gemini API 키를 `GEMINI_API_KEY`로 설정한다. 기본 모델은 `gemini-3.5-flash-lite`다. 같은 API의 다른 모델은 서버에서 `POMAPY_MODEL`로 지정할 수 있다.
+1. 서버 PC에 빌드의 **Server 폴더 전체**를 둔다. Windows의 **환경 변수 → 사용자 변수 → 새로 만들기**에서 이름을 `GEMINI_API_KEY`, 값을 발급받은 키로 저장한다. 새 PowerShell 창에서 서버를 시작한다. 기본 모델은 `gemini-decision-1`이다. 다른 후보를 비교하려면 서버 사용자 변수 `POMAPY_MODEL`에 `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemma-4-31b-it`, `gemma-4-26b-a4b-it` 중 하나를 지정한다. 전용 서버는 설정 변경 후 새 프로세스로 시작한다. [Google AI Studio 키 발급](https://aistudio.google.com/apikey)
 2. 서버 PC의 PowerShell에서 아래 명령으로 전용 서버를 시작한다. 기본 포트는 TCP 7777이다. 플레이어 PC에서 이 포트에 접속할 수 있어야 한다.
 
    ```powershell
@@ -189,7 +189,7 @@ Figma의 고양이 HP 10/40은 체력 25% 사례다. 현재 고양이의 같은 
 
 ## 전략 v2
 
-Gemini는 입력·수정 시점에 문장을 최대 8단계의 작전으로 해석한다. 새 작전은 해석과 의미 검토에 보통 모델 호출을 두 번 사용한다. 검토 단계에서는 원문과 실행기에서 구한 거리·체력·기본 공격 및 스킬 쿨다운 조합의 첫 행동, 단계별 전환 조건을 대조한다. 형식 오류는 한 번까지 교정을 요청한다. 확정 전에는 최종 검증된 단계별 조건과 행동을 읽을 수 있다. 전투 중에는 서버가 현재 단계와 진입 이유를 클라이언트에 보낸다. 기존 v1 규칙 JSON도 같은 경기에서 실행할 수 있다.
+서버가 원문에서 횟수·거리·시간·체력 수치를 추출하고, 장착 빌드로 가능한 행동과 함께 선택한 Gemini 모델에 보낸다. 모델이 고른 평소 행동, 조건, 조건 달성 후 행동으로 서버가 작전을 조립한다. 한 가지 행동, 조건에 따른 분기, 순차 전환, 두 단계 반복, 서리창 회피 후 복귀를 지원한다. 서버 검증을 통과하면 원문과 실행 미리보기를 같은 모델이 한 번 더 비교한다. Decision 1은 필요한 선택의 신뢰도가 0.65 미만이면 거절한다. 생성형 Gemini·Gemma는 선택지 하나 또는 판단 보류를 반환하며, 숫자로 된 신뢰도를 만들지 않는다. 어느 쪽이든 검토에서 빠진 구절이 발견되면 확정할 수 없다. 두 호출은 재시도를 포함해 총 60초를 공유한다. [Decisions API](https://aistudio.google.com/docs/decisions-api) · [Gemini 구조화 출력](https://aistudio.google.com/docs/structured-output)
 
 | 시험할 문장 | 관찰할 행동 |
 |---|---|
@@ -202,6 +202,12 @@ Gemini는 입력·수정 시점에 문장을 최대 8단계의 작전으로 해�
 
 예고 공격은 사거리 안에서 방향을 고정하고 15틱 뒤 상대의 위치를 판정한다. 사거리와 정면 좌우 15도 안에 상대가 있으면 기본 공격과 같은 피해를 준다. 두 공격은 쿨다운을 공유한다. 예고 중에는 공격자가 이동할 수 없다. 이미 준비 중인 공격은 기존 작전을 유지하면 재개되고 새 작전을 적용하면 취소된다.
 
+### Decision 1과 생성형 모델 네 종의 작전 해석 비교
+
+Windows에서 에디터 시작 전에 프로세스 환경 변수 `POMAPY_COMPARE_GEMINI=1`을 설정하고 Test Runner의 PlayMode에서 `GeminiModelComparison`을 실행한다. 모델마다 서버의 첫 작전 입력 단계에서 A와 B가 번갈아 5번씩 요청한다. 앞선 요청이 완료된 뒤 다음 요청을 보내며, 각 좌석의 6번째 요청에서 모델 호출이 시작되지 않는지도 확인한다.
+
+플레이어가 누른 해석 1회에는 초안과 의미 검토, 일시 오류 재시도를 위한 순차 API 요청이 포함될 수 있다. 계정의 할당량과 요금제가 적용된다. 결과 로그의 `GEMINI_COMPARE`에는 모델, 좌석, 시도 번호, 원문, 판정, 전체 해석 시간(ms), 최종 규칙 또는 사유가 나온다. `GEMINI_LIMIT`에는 서버가 수락한 건수와 차단한 건수가 나온다. 명중·피격은 통제된 전투 틱, 창 회피 후 복귀는 생성된 전환 규칙, 순간이동은 명시적 거절로 판정한다.
+
 ## 서버와 두 화면 대조
 
 - **기본 경기**에서 서버와 두 화면의 최종 HP·승패·종료 틱을 대조하고 재시작한다.
@@ -211,7 +217,7 @@ Gemini는 입력·수정 시점에 문장을 최대 8단계의 작전으로 해�
 
 ## 에디터와 빌드
 
-Unity **6000.3.29f1**, URP **17.3.0**. 첫 씬은 `Assets/ArenaMVP/Scenes/Arena_MVP.unity`다. 씬을 열고 Play하면 한 화면의 A/B 패널에서 에디터가 직접 Gemini를 호출한다. Windows 에디터는 **작전 해석**을 누를 때마다 Windows 사용자 환경 변수 `GEMINI_API_KEY`를 다시 읽는다. 사용자 변수가 비어 있으면 에디터 프로세스의 값을 사용한다.
+Unity **6000.3.29f1**, URP **17.3.0**. 첫 씬은 `Assets/ArenaMVP/Scenes/Arena_MVP.unity`다. 씬을 열고 Play하면 한 화면의 A/B 패널에서 에디터 안에서 실행되는 서버가 선택한 Gemini 모델을 호출한다. Windows 에디터는 **작전 해석**을 누를 때마다 Windows 사용자 환경 변수 `GEMINI_API_KEY`를 다시 읽는다. 사용자 변수가 비어 있으면 에디터 프로세스의 값을 사용한다.
 
 Unity 메뉴의 **Pomapy → Build Windows Client**와 **Build Windows Dedicated Server**가 각각 `Builds/Client/Pomapy.exe`, `Builds/Server/PomapyServer.exe`를 만든다. 전용 서버 빌드는 해당 에디터의 **Windows Dedicated Server Build Support** 모듈을 사용한다. 게임 입력은 uGUI와 Input System UI 모듈을 사용하고 Windows 한글 IME를 위해 Player의 Active Input Handling은 Both다.
 
@@ -229,7 +235,7 @@ Unity Test Runner에서 `Pomapy.EditTests`는 E01–E09, D2 경계값, 잘못된
 
 ## v1 빌드의 검수 기록
 
-실제 Gemini 예문 검사를 재실행하려면 Windows 에디터를 시작할 때 환경 변수 `POMAPY_TEST_LIVE_GEMINI=1`을 지정하고 Test Runner에서 `LiveTactics`를 실행한다. v2 검사는 기본 전술과 단계 전환 예문을 모델에 보낸다. 기본 자동 검사에서는 건너뛴다.
+아래 표는 이전 Gemini 빌드의 기록이다.
 
 | 항목 | 결과 |
 |---|---|

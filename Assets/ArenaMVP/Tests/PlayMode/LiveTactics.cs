@@ -116,13 +116,13 @@ public class LiveTactics
         {
             string json=null,error=null;
             yield return StrategyCompiler.Interpret(lines[i],build,(j,e)=>{json=j;error=e;});
-            if(error!=null) { misses.Add(lines[i]+": "+error); continue; }
             if(i==expected.Length)
             {
-                try { Strategy.Parse(json,build); misses.Add(lines[i]+": 지원 불가여야 함\n"+json); }
-                catch (FormatException) { TestContext.WriteLine(lines[i]+" → 지원 불가"); }
+                if (json != null || error == null || !error.Contains("순간이동"))
+                    misses.Add(lines[i]+": 거절된 구절이 필요함 · "+error);
                 continue;
             }
+            if(error!=null) { misses.Add(lines[i]+": "+error); continue; }
             var s=Strategy.Parse(json,build);
             var actual=new[]{
                 FirstDecision(s,1,5,false,enemyClosing:i==3),FirstDecision(s,1,1.4f,false,enemyClosing:i==3),
