@@ -69,23 +69,23 @@ namespace Pomapy
 
         // A ready, useful cast wins over the rule-selected action for this tick.
         // If the cast is ineligible, the caller continues the original action.
-        static bool TryChooseAutomaticSkill(Seat self, Strategy.Observation view, Move ruleAction, out Vector2 target)
+        internal static bool TryChooseAutomaticSkill(SkillBuild skill, Strategy.Observation view, Move ruleAction, out Vector2 target)
         {
             target = view.position;
             if (!view.skillReady || ruleAction is Move.EvadeProjectile or Move.ExitEnemyField) return false;
-            switch (self.skill)
+            switch (skill)
             {
                 case SkillBuild.Pyromancer:
                 case SkillBuild.Frost:
                     if (!view.inSkillRange) return false;
-                    target = CastPoint(self.skill, SkillTarget.Lead, view.position, view.enemyPosition, view.previousEnemyStep);
+                    target = CastPoint(skill, SkillTarget.Lead, view.position, view.enemyPosition, view.previousEnemyStep);
                     return true;
                 case SkillBuild.FireField:
                     if (!view.inSkillRange) return false;
                     target = InsideCourt(view.enemyPosition + view.previousEnemyStep * SkillBuilds.ZoneDelay);
-                    return SkillBuilds.InRange(self.skill, Vector2.Distance(view.position, target));
+                    return SkillBuilds.InRange(skill, Vector2.Distance(view.position, target));
                 case SkillBuild.Grove:
-                    return self.maxHp - self.hp >= SkillBuilds.GroveHeal;
+                    return view.missingHp >= SkillBuilds.GroveHeal;
                 case SkillBuild.Knight:
                     return view.enemyInMeleeRange || (view.projectileInFlight && view.projectileOnCourse);
                 default:

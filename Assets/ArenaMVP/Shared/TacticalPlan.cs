@@ -59,7 +59,7 @@ namespace Pomapy
             public Vector2 duelStart;
             public double hpRatio, enemyHpRatio, distance, centerDistance, wallDistance, travelled;
             public double attackCooldownSeconds, skillCooldownSeconds;
-            public int enemyHp;
+            public int enemyHp, missingHp;
             public bool activeSkillsAllowed;
             public int tick;
             public bool recentHit, attackReady, enemyClosing, enemyWindingUp, skillReady, inSkillRange, inEnemyFire, inOwnGrove, counterReady, incomingBolt;
@@ -181,7 +181,7 @@ namespace Pomapy
             public MovementUtility utility;
             public Intent skillWhenReady;
             public Move move;
-            public bool band, strike;
+            public bool band, strike, holdFire, holdSkill;
             public bool avoidEnemyFire;
             public double orbitDegrees;
             public float min, max;
@@ -230,7 +230,8 @@ namespace Pomapy
             public string Description => (utility?.Description ?? (band ? $"{min:0.##}~{max:0.##}m 유지" +
                 (move == Move.Wait ? "" : " + " + Label(move)) : waypoint?.Description ?? Label(move))) +
                 (orbitDegrees > 0 ? $" · 이 단계에서 {orbitDegrees:0.###}도 돌면 정지" : "") +
-                (strike ? " · 사거리와 쿨다운 충족 시 기본 공격 우선" : "");
+                (strike ? " · 사거리와 쿨다운 충족 시 기본 공격 우선" : "") +
+                (holdFire ? " · 공격과 액티브 스킬 사용 금지" : holdSkill ? " · 액티브 스킬 사용 금지" : "");
 
             public string PreviewFor(FighterBuild build)
             {
@@ -267,7 +268,9 @@ namespace Pomapy
         {
             approachRange = flexible?.approachRange ?? build.range;
             aimApproach = null;
-            if (intent?.skillWhenReady != null && selected is not (Move.EvadeProjectile or Move.ExitEnemyField) &&
+            bool mustAvoidFire = intent?.avoidEnemyFire == true && observation.inEnemyFire;
+            if (mustAvoidFire && selected == Move.Wait) return Move.ExitEnemyField;
+            if (intent?.skillWhenReady != null && !mustAvoidFire && selected is not (Move.EvadeProjectile or Move.ExitEnemyField) &&
                 ResolveMove(intent.skillWhenReady, Move.UseSkill, build, observation, out _, out _) == Move.UseSkill)
                 return Move.UseSkill;
             Move actual = selected;
@@ -313,6 +316,16 @@ namespace Pomapy
 
         internal enum SkillPolicy { Explicit, Auto, Disabled }
         internal SkillPolicy ActiveSkillPolicy { get; private set; } = SkillPolicy.Explicit;
+
+        internal bool TryAutomaticSkill(Intent intent, FighterBuild build, Observation observation, Move action, out Vector2 target)
+        {
+            target = observation.position;
+            if (ActiveSkillPolicy != SkillPolicy.Auto || intent?.holdFire == true || intent?.holdSkill == true) return false;
+            if (intent?.avoidEnemyFire == true && observation.inEnemyFire) return false;
+            bool explicitAttack = intent != null && (intent.move is (Move.BasicAttack or Move.AimedStrike) || intent.strike);
+            if (explicitAttack && action is (Move.BasicAttack or Move.AimedStrike)) return false;
+            return BattleSimulation.TryChooseAutomaticSkill(build.skill, observation, action, out target);
+        }
 
         static bool IsNumber(JToken t) => t != null && (t.Type == JTokenType.Float || t.Type == JTokenType.Integer);
         static string Describe(Guard[] all) => all.Length == 0 ? "그 밖에는" : string.Join(" · ", all.Select(g => g.ToString()));
@@ -420,18 +433,18 @@ namespace Pomapy
         static Intent ParseIntent(JToken token, FighterBuild build)
         {
             if (token is not JObject spec) return ParseCoreIntent(token, build);
-            if (spec["utility"] != null)
-            {
-                Fields(spec, "utility");
-                return new Intent { move = Move.Wait, utility = ParseMovementUtility(spec["utility"], build) };
-            }
             var body = (JObject)spec.DeepClone();
             var avoid = body["avoid"];
             var degrees = body["degrees"];
             body.Remove("avoid");
             body.Remove("degrees");
             Intent intent;
-            if (body["move"] != null)
+            if (body["utility"] != null)
+            {
+                Fields(body, "utility");
+                intent = new Intent { move = Move.Wait, utility = ParseMovementUtility(body["utility"], build) };
+            }
+            else if (body["move"] != null)
             {
                 Fields(body, "move");
                 Require(body["move"].Type == JTokenType.String, "move에는 이동 행동 이름을 쓰세요.");
@@ -456,7 +469,7 @@ namespace Pomapy
             }
             if (avoid != null)
             {
-                bool canWalk = intent.band || intent.waypoint != null ||
+                bool canWalk = intent.band || intent.waypoint != null || intent.utility != null ||
                     (fallbackMoves.Contains(intent.move) && intent.move != Move.Wait) ||
                     (intent.configuredAttack && (intent.onOutOfRange != Move.Wait || intent.onCooldown != Move.Wait));
                 Require(avoid.Type == JTokenType.String && (string)avoid == "EnemyFire" && canWalk && Permitted(Move.GoTo, build),
@@ -564,9 +577,14 @@ namespace Pomapy
                     var row = rules[j];
                     bool hasStrike = row is JObject obj && obj["strike"] != null;
                     bool hasSkill = row is JObject skillRow && skillRow["skillWhenReady"] != null;
-                    if (hasSkill) Fields(row,"all","do","skillWhenReady");
-                    else if (hasStrike) Fields(row,"all","do","strike");
-                    else Fields(row,"all","do");
+                    bool hasHoldFire = row is JObject guardedRow && guardedRow["holdFire"] != null;
+                    bool hasHoldSkill = row is JObject skillBanRow && skillBanRow["holdSkill"] != null;
+                    var fields = new List<string> { "all", "do" };
+                    if (hasSkill) fields.Add("skillWhenReady");
+                    if (hasStrike) fields.Add("strike");
+                    if (hasHoldFire) fields.Add("holdFire");
+                    if (hasHoldSkill) fields.Add("holdSkill");
+                    Fields(row, fields.ToArray());
                     var all = Guards(row["all"],true,build);
                     Require((all.Length == 0) == (j == rules.Count - 1), "단계 마지막에만 기본 행동이 한 번 필요합니다.");
                     var intent = ParseIntent(row["do"], build);
@@ -588,7 +606,22 @@ namespace Pomapy
                     {
                         Require(row["strike"].Type == JTokenType.Boolean, "공격 우선 여부를 확인하세요.");
                         intent.strike = (bool)row["strike"];
-                        Require(!intent.strike || (!intent.configuredAttack && Permitted(Move.BasicAttack,build) && intent.move != Move.AimedStrike && intent.move != Move.UseSkill), "기본 공격 우선을 사용할 수 없습니다.");
+                        Require(!intent.strike || (!hasSkill && !intent.configuredAttack && Permitted(Move.BasicAttack,build) && intent.move != Move.AimedStrike && intent.move != Move.UseSkill), "기본 공격 우선을 사용할 수 없습니다.");
+                    }
+                    if (hasHoldFire)
+                    {
+                        Require(row["holdFire"].Type == JTokenType.Boolean, "공격 금지 여부를 확인하세요.");
+                        intent.holdFire = (bool)row["holdFire"];
+                        Require(!intent.holdFire || (!intent.strike && !hasSkill && intent.utility?.AllowsBasicAttack != true &&
+                            intent.move is not (Move.BasicAttack or Move.AimedStrike or Move.UseSkill)),
+                            "공격 금지 규칙에 공격이나 시전을 함께 지정할 수 없습니다.");
+                    }
+                    if (hasHoldSkill)
+                    {
+                        Require(row["holdSkill"].Type == JTokenType.Boolean, "스킬 금지 여부를 확인하세요.");
+                        intent.holdSkill = (bool)row["holdSkill"];
+                        Require(!intent.holdSkill || (!hasSkill && intent.move != Move.UseSkill),
+                            "스킬 금지 규칙에 직접 시전을 함께 지정할 수 없습니다.");
                     }
                     stage.rules[j] = new PlanRule { all = all, intent = intent };
                     preview.Add($"  {Describe(all)} → {intent.PreviewFor(build)}" + (intent.avoidEnemyFire ? " · 이동 중 적 불장판 우회" : ""));
@@ -618,7 +651,8 @@ namespace Pomapy
                 duelStart = new Vector2(-3, 0),
                 hpRatio = hp, enemyHpRatio = 1, distance = distance, centerDistance = centerDistance,
                 wallDistance = Math.Max(0, BattleSimulation.CourtHalfDepth * (1 - centerDistance / BattleSimulation.CourtRadius)),
-                enemyHp = build.maxHp, enemyInMeleeRange = distance <= build.range + .00001f,
+                enemyHp = build.maxHp, missingHp = build.maxHp - (int)Math.Ceiling(build.maxHp * hp),
+                enemyInMeleeRange = distance <= build.range + .00001f,
                 attackReady = attackReady, skillReady = skillReady,
                 attackCooldownSeconds = attackReady ? 0 : Math.Max(1, build.interval / 2) / (double)MatchController.Hz,
                 skillCooldownSeconds = SkillBuilds.Active(build.skill) ? (skillReady ? 0 : SkillBuilds.Cooldown(build.skill) / (2d * MatchController.Hz)) : double.NaN,
@@ -628,10 +662,12 @@ namespace Pomapy
 
         string ExampleDecision(FighterBuild build, Observation o, Memory memory)
         {
-            o.activeSkillsAllowed = ActiveSkillPolicy != SkillPolicy.Disabled;
             var intent = Evaluate(o, memory, out var name, out _);
+            o.activeSkillsAllowed = ActiveSkillPolicy != SkillPolicy.Disabled && !intent.holdFire && !intent.holdSkill;
             var selected = intent.SelectMove(build, o, memory, out var flexible);
             var actual = ResolveMove(intent, selected, build, o, out float approachRange, out var aimApproach, flexible);
+            if (TryAutomaticSkill(intent, build, o, actual, out _))
+                return $"{name} · {SkillBuilds.ActionLabel(build.skill)} · 자동 시전 (그 외에는 {intent.Description})";
             if (actual == Move.GoTo && !intent.waypoint.NextDestination(o, memory).HasValue) actual = Move.Wait;
             string action = actual == Move.UseSkill ? SkillBuilds.ActionLabel(build.skill) : Label(actual);
             if (actual == Move.GoTo) action = intent.waypoint.Description;

@@ -140,8 +140,8 @@ namespace Pomapy
             else Fields(token, "style", "candidates", "preferredDistance");
             var style = ParseChoice<MovementStyle>(token["style"], "상황 판단 성향은 Balanced, Aggressive, Cautious 중 하나여야 합니다.");
             var array = token["candidates"] as JArray;
-            Require(array != null && array.Count >= 2 && array.Count <= movementCandidates.Length,
-                "상황 판단에 사용할 후보를 두 개 이상 지정하세요.");
+            Require(array != null && array.Count >= 1 && array.Count <= movementCandidates.Length,
+                "상황 판단에 사용할 후보 수를 확인하세요.");
             var candidates = array.Select(item => ParseChoice<MovementCandidate>(item, "알 수 없는 상황 판단 후보입니다.")).ToArray();
             Require(candidates.Distinct().Count() == candidates.Length,
                 "상황 판단 후보가 중복되었습니다.");

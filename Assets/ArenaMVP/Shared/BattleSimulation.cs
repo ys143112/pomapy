@@ -112,7 +112,8 @@ namespace Pomapy
                 position = position, enemyPosition = new Vector2(enemy.x, enemy.z), previousEnemyStep = new Vector2(enemy.stepX, enemy.stepZ),
                 duelStart = duelStarts[p],
                 hpRatio = (double)s.hp / s.maxHp, enemyHpRatio = (double)enemy.hp / enemy.maxHp, distance = distance, tick = tick,
-                enemyHp = enemy.hp, activeSkillsAllowed = strategy.ActiveSkillPolicy != Strategy.SkillPolicy.Disabled,
+                enemyHp = enemy.hp, missingHp = s.maxHp - s.hp,
+                activeSkillsAllowed = strategy.ActiveSkillPolicy != Strategy.SkillPolicy.Disabled,
                 centerDistance = position.magnitude, wallDistance = Mathf.Min(CourtHalfWidth - Mathf.Abs(s.x), CourtHalfDepth - Mathf.Abs(s.z)),
                 travelled = s.travelled,
                 recentHit = tick < s.recentUntil, recentMiss = Recent(s.lastMiss), recentDamage = Recent(s.lastImpactTick) && s.lastDamageTaken > 0,
@@ -142,6 +143,7 @@ namespace Pomapy
             {
                 intent = strategy.Evaluate(observation,memory[p],out s.stage,out rule);
                 s.stageReason = memory[p].reason;
+                observation.activeSkillsAllowed &= !intent.holdFire && !intent.holdSkill;
                 selected = intent.SelectMove(b, observation, memory[p], out flexible);
             }
             else selected = strategy.Select(observation.hpRatio,distance,observation.recentHit,out rule,attackReady);
@@ -152,8 +154,8 @@ namespace Pomapy
                 d.actual = Move.Wait;
             else
                 d.actual = Strategy.ResolveMove(intent, selected, b, observation, out d.approachRange, out d.aimApproach, flexible);
-            if (s.windupUntil < 0 && s.job.castUntil <= tick && strategy.ActiveSkillPolicy == Strategy.SkillPolicy.Auto &&
-                TryChooseAutomaticSkill(s, observation, d.actual, out var automaticTarget))
+            if (s.windupUntil < 0 && s.job.castUntil <= tick &&
+                strategy.TryAutomaticSkill(intent, b, observation, d.actual, out var automaticTarget))
             {
                 d.actual = Move.UseSkill;
                 d.castPoint = automaticTarget;

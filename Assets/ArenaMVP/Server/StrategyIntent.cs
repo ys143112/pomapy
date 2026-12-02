@@ -35,6 +35,7 @@ namespace Pomapy
                 ["distance"] = Type("object"), ["orbit"] = Type("object"), ["destination"] = Type("object"),
                 ["utility"] = utility, ["meleeWhenReady"] = Type("boolean"), ["avoidFire"] = Type("boolean"),
                 ["skillWhenReady"] = ObjectOf(new JObject { ["target"] = new JObject { ["type"] = new JArray("string", "object") } }),
+                ["holdFire"] = Type("boolean"), ["holdSkill"] = Type("boolean"),
                 ["outsideRange"] = EnumOf(moves), ["recharging"] = EnumOf(moves)
             });
             var branch = ObjectOf(new JObject { ["when"] = ArrayOf(condition, 1), ["choose"] = choice }, "when", "choose");
@@ -129,15 +130,20 @@ namespace Pomapy
         static JObject Rule(JToken token, JArray conditions, string skillMode, string[] utilityMoves)
         {
             var choice = Object(token, "move", "attack", "cast", "distance", "orbit", "destination", "utility",
-                "meleeWhenReady", "skillWhenReady", "avoidFire", "outsideRange", "recharging");
+                "meleeWhenReady", "skillWhenReady", "holdFire", "holdSkill", "avoidFire", "outsideRange", "recharging");
             var primary = primaryChoices.Where(key => choice[key] != null).ToArray();
             if (primary.Length != 1) throw Invalid(token, "행동 종류를 하나만 선택하세요.");
             var parameters = new JObject();
             JToken action = parameters;
             bool avoidFire = Flag(choice, "avoidFire");
             bool melee = Flag(choice, "meleeWhenReady");
+            bool holdFire = Flag(choice, "holdFire");
+            bool holdSkill = Flag(choice, "holdSkill");
             var opportunisticSkill = choice["skillWhenReady"];
             bool attack = primary[0] is "attack" or "cast";
+            if ((holdFire && (melee || attack)) || (holdSkill && primary[0] == "cast") ||
+                ((holdFire || holdSkill) && opportunisticSkill != null))
+                throw Invalid(token, "공격·스킬 금지와 충돌하는 선택이 있습니다.");
             if (opportunisticSkill != null && (attack || melee || skillMode != "Explicit"))
                 throw Invalid(opportunisticSkill, "기회 시전은 Explicit 정책의 이동·대기와 함께 지정하세요.");
             if (!attack && (choice["outsideRange"] != null || choice["recharging"] != null))
@@ -194,15 +200,18 @@ namespace Pomapy
             if (avoidFire) parameters["avoid"] = "EnemyFire";
             var rule = new JObject { ["all"] = conditions, ["do"] = action };
             if (melee) rule["strike"] = true;
+            if (holdFire) rule["holdFire"] = true;
+            if (holdSkill) rule["holdSkill"] = true;
+            if ((holdFire || opportunisticSkill != null) && parameters["utility"] is JObject utilityWithRestriction &&
+                utilityWithRestriction["candidates"] is JArray candidates)
+            {
+                foreach (var candidate in candidates.Where(candidate => candidate.Type == JTokenType.String &&
+                    (string)candidate == "BasicAttack").ToArray())
+                    candidate.Remove();
+            }
             if (opportunisticSkill != null)
             {
                 var skill = Object(opportunisticSkill, "target");
-                if (parameters["utility"] is JObject utilityWithSkill && utilityWithSkill["candidates"] is JArray candidates)
-                {
-                    foreach (var candidate in candidates.Where(candidate => candidate.Type == JTokenType.String &&
-                        (string)candidate == "BasicAttack").ToArray())
-                        candidate.Remove();
-                }
                 rule["skillWhenReady"] = skill.DeepClone();
             }
             return rule;

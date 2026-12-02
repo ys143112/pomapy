@@ -20,6 +20,7 @@ namespace Pomapy
 행동 의도에는 move, attack, cast, distance, orbit, destination, utility 중 하나만 지정한다. move는 fallbackActions 중 선택한다. attack은 BasicAttack 또는 AimedStrike. cast는 {""target"":""Lead""} 또는 기본 조준이면 {}. 조준은 skillTargets에서 고르거나 offsetTarget이 허용한 {""anchor"":""Enemy"",""direction"":""EnemyTravel"",""meters"":2} 형식으로 정한다. attack/cast의 outsideRange와 recharging에는 fallbackActions를 쓴다. 생략하면 Wait. 사거리 밖을 먼저 검사한다. 대상이 고정되거나 추격을 금지했으면 접근 대안을 넣지 않는다. 사거리까지 접근하라는 스킬 지시는 outsideRange:""Approach"". Self 조준은 사거리와 무관하다. 시전·예고 공격 중에는 움직일 수 없다. attack/cast와 meleeWhenReady를 함께 쓰지 않는다.
 특정 원거리 스킬만 쓰라고 했으면, 고정 위치·거리·추격 금지 지시가 없는 경우에만 outsideRange를 Approach로 둔다.
 계속할 이동과 병행하며 스킬만 쓰라는 요청은 Explicit과 이동 속성에 skillWhenReady:{}를 함께 쓴다. 예: ""안 맞으면서 스킬만 써"", ""계속 도망가다가 스킬을 쓸 수 있으면 써"" → {""skillMode"":""Explicit"",""stages"":[{""name"":""후퇴하며 스킬"",""otherwise"":{""move"":""Retreat"",""skillWhenReady"":{}}}]}. 명시한 안전 거리가 있으면 move 대신 distance를 쓴다. 조준을 지정했다면 skillWhenReady.target을 사용한다. 시전할 수 없거나 끝났을 때 기본 이동을 그대로 수행하며 기본 공격은 하지 않는다. 이 조합에 cast나 별도의 재사용 대기 행동을 만들지 않는다. 별도의 HP·시간 조건이 있다면 같은 선택을 cases에 넣고 그 외 행동을 otherwise에 둔다.
+특정 조건·단계에서만 공격이 금지되면 해당 행동 의도에 holdFire:true, 스킬만 금지되면 holdSkill:true를 넣는다. 예: ""5초 동안 공격하지 말고 기다렸다가 싸워""의 첫 단계는 move:Wait와 holdFire:true다. 이 속성은 해당 규칙의 전역 자동 시전을 막는다. 다른 구간의 자동 시전 설정은 유지한다.
 거리 유지 예 {""distance"":{""min"":2.9,""max"":3.1}}. 명시하지 않으면 기준은 3m다. distance.orbit는 ""left"",""right"",""none"" 중 하나이며 distance.degrees는 방향이 있을 때만 쓴다. 거리 없이 각도만 도는 경우 {""orbit"":{""side"":""left"",""degrees"":180}}. 각도 없는 측면 이동은 StrafeLeft/Right. 도주 방향을 정하면 DisengageLeft/Right를 사용한다. ""4m까지 물러나""는 distance < 4일 때 Retreat, 다른 경우는 Wait이며 먼 거리에서 상대에게 접근하지 않는다.
 destination 예 {""destination"":{""id"":""SavedPosition"",""slot"":""매복"",""stopDistance"":0.1}}. waypoints에서 id를 고른다. DuelStart는 경기 시작, StageStart는 단계 시작, SavedPosition은 기억한 자리, Center는 중앙, Point는 x/z 좌표, Enemy/EnemyLead는 상대 현재/예상 위치, StageOffset은 direction(Forward/Back/Left/Right)과 meters를 지정한다. 원문에 없는 좌표를 만들지 않는다. remember:true 또는 remember:""이름""은 그 단계 진입 때 내 위치를 기록한다. 회피 전 자리로 복귀하라는 지시는 회피 단계 진입 시 저장 → 위협이 사라지면 복귀 단계에서 SavedPosition → waypointReached로 다음 행동을 표현한다. 저장하기 전에 SavedPosition을 사용하지 않는다.
 명시 회피는 실제 투사체 경로가 내 위치를 지나는 projectileOnCourse 또는 frostOnCourse 조건과 EvadeProjectile을 쓴다. 창이 완전히 지나간 뒤 복귀하면 incomingFrost의 False를 기다린다. 불장판에서 벗어나려면 inEnemyFire의 True와 ExitEnemyField를 쓴다. 장판 밖에서부터 우회하는 이동은 avoidFire:true. 상대가 빗맞힌 뒤는 enemyMissedStrike나 enemyMissedProjectile, 내가 빗맞힌 뒤는 recentMiss다. 순간이동·점프·엄폐·무적은 지원하지 않는다.
@@ -102,10 +103,12 @@ destination 예 {""destination"":{""id"":""SavedPosition"",""slot"":""매복"","
                     }
                     repaired = true;
                     modelPhase = "Repair";
-                    system = Contract;
                     instruction = JsonConvert.SerializeObject(new {
-                        request = JObject.Parse(input), invalidDraft = draft?.Substring(0,Math.Min(16384,draft.Length)),
-                        validatorError = validationError, task = "원문의 모든 지시를 유지하면서 오류를 고친 의도 객체 하나를 반환. Auto에는 cast를 만들지 말고, 별도의 시전 조건·횟수·조준을 요청했으면 Explicit와 해당 cast를 유지한다."
+                        context = JObject.Parse(instruction), invalidDraft = draft?.Substring(0,Math.Min(16384,draft.Length)),
+                        validatorError = validationError,
+                        task = reviewedCandidate == null
+                            ? "context의 원문을 기준으로 오류를 고친 의도 객체 하나를 반환하세요."
+                            : "context의 원문과 후보·예시를 다시 대조하세요. 후보가 맞으면 verified:true, 다르면 수정한 의도 객체를 반환하세요."
                     });
                     continue;
                 }
