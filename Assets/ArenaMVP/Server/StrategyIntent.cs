@@ -25,10 +25,15 @@ namespace Pomapy
             var condition = ObjectOf(new JObject { ["sensor"] = Type("string"), ["state"] = EnumOf("True", "False"),
                 ["compare"] = EnumOf("<", "<=", "==", "!=", ">=", ">"), ["value"] = Type("number") }, "sensor");
             var transition = ObjectOf(new JObject { ["when"] = ArrayOf(condition, 1), ["to"] = Type("string") }, "when", "to");
+            var utility = ObjectOf(new JObject {
+                ["style"] = EnumOf("Balanced", "Aggressive", "Cautious"),
+                ["candidates"] = ArrayOf(EnumOf(Strategy.AvailableUtilityMoves(build)), 2),
+                ["preferredDistance"] = Type("number")
+            });
             var choice = ObjectOf(new JObject {
                 ["move"] = EnumOf(moves), ["attack"] = EnumOf("BasicAttack", "AimedStrike"), ["cast"] = Type("object"),
                 ["distance"] = Type("object"), ["orbit"] = Type("object"), ["destination"] = Type("object"),
-                ["utility"] = Type("object"), ["meleeWhenReady"] = Type("boolean"), ["avoidFire"] = Type("boolean"),
+                ["utility"] = utility, ["meleeWhenReady"] = Type("boolean"), ["avoidFire"] = Type("boolean"),
                 ["outsideRange"] = EnumOf(moves), ["recharging"] = EnumOf(moves)
             });
             var branch = ObjectOf(new JObject { ["when"] = ArrayOf(condition, 1), ["choose"] = choice }, "when", "choose");
@@ -120,7 +125,7 @@ namespace Pomapy
             return output;
         }
 
-        static JObject Rule(JToken token, JArray conditions, string skillMode)
+        static JObject Rule(JToken token, JArray conditions, string skillMode, string[] utilityMoves)
         {
             var choice = Object(token, "move", "attack", "cast", "distance", "orbit", "destination", "utility",
                 "meleeWhenReady", "avoidFire", "outsideRange", "recharging");
@@ -170,7 +175,13 @@ namespace Pomapy
                     action = parameters;
                     break;
                 default:
-                    parameters["utility"] = Object(choice["utility"], "style", "candidates", "preferredDistance").DeepClone();
+                    var utility = Object(choice["utility"], "style", "candidates", "preferredDistance");
+                    var utilityParameters = new JObject {
+                        ["style"] = utility["style"] == null ? "Balanced" : Text(utility["style"]),
+                        ["candidates"] = utility["candidates"]?.DeepClone() ?? new JArray(utilityMoves)
+                    };
+                    Copy(utility, utilityParameters, "preferredDistance");
+                    parameters["utility"] = utilityParameters;
                     break;
             }
             Copy(choice, parameters, "outsideRange", "onOutOfRange");
@@ -189,6 +200,7 @@ namespace Pomapy
             if (active ? mode is not ("Auto" or "Explicit" or "Disabled") : root["skillMode"] != null)
                 throw Invalid(root["skillMode"], "빌드에 맞는 스킬 사용 방식을 지정하세요.");
             var stages = new JArray();
+            var utilityMoves = Strategy.AvailableUtilityMoves(build);
             foreach (var item in List(root["stages"], 1, 8))
             {
                 var stage = Object(item, "name", "transitions", "cases", "otherwise", "remember");
@@ -196,9 +208,9 @@ namespace Pomapy
                 foreach (var row in List(stage["cases"], 0, 11))
                 {
                     var branch = Object(row, "when", "choose");
-                    rules.Add(Rule(branch["choose"], Conditions(branch["when"]), mode));
+                    rules.Add(Rule(branch["choose"], Conditions(branch["when"]), mode, utilityMoves));
                 }
-                rules.Add(Rule(stage["otherwise"], new JArray(), mode));
+                rules.Add(Rule(stage["otherwise"], new JArray(), mode, utilityMoves));
                 var output = new JObject { ["name"] = Text(stage["name"]), ["next"] = Transitions(stage["transitions"]), ["rules"] = rules };
                 Copy(stage, output, "remember");
                 stages.Add(output);
