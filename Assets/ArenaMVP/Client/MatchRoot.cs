@@ -86,7 +86,8 @@ namespace Pomapy
             catch (Exception e) { listener?.Dispose(); listener = null; Debug.LogError(e.Message); Application.Quit(1); }
 #elif UNITY_EDITOR
             if (Option("-connect") != null) Connect(Option("-connect"), Port);
-            else if (UnityEditor.EditorPrefs.GetBool(TwoScreenTestKey, false))
+            // Command-line test runs (unity test, CI) always use one screen, whatever this PC's test mode is.
+            else if (!Application.isBatchMode && UnityEditor.EditorPrefs.GetBool(TwoScreenTestKey, false))
             {
                 // Two-screen test (Pomapy → 테스트 모드): the main editor serves and watches, Multiplayer Play Mode's additional editors join as A and B.
                 if (AdditionalEditor) StartCoroutine(JoinLocalServer());
