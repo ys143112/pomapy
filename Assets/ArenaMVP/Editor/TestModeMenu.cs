@@ -18,8 +18,8 @@ static class TestModeMenu
     {
         EditorPrefs.SetBool(MatchRoot.TwoScreenTestKey, true);
         EditorUtility.DisplayDialog("두 화면 테스트",
-            "처음 한 번만:\nWindow → Play Mode → Scenarios에서 '+'로 시나리오를 만들고, Editor와 추가 Editor 인스턴스 2개를 켠 뒤 그 시나리오를 선택하세요.\n\n" +
-            "이후 Play를 누르면\n· 메인 에디터: 서버 · 관전 화면\n· 추가 에디터 1: 플레이어 A\n· 추가 에디터 2: 플레이어 B\n\n" +
+            "처음 한 번만:\nWindow → Multiplayer → Multiplayer Play Mode에서 Player 2 · Player 3을 체크하고 Active가 될 때까지 기다리세요 (첫 활성화는 몇 분).\n역할(Client And Server) 표시는 바꿀 필요 없습니다.\n\n" +
+            "이후 Play를 누르면\n· 메인 에디터: 서버 · 관전 화면\n· Player 2: 플레이어 A\n· Player 3: 플레이어 B\n\n" +
             "한 화면 경기와 자동 테스트(PlayMode)를 돌릴 때는 '한 화면'으로 되돌리세요.", "확인");
     }
 
