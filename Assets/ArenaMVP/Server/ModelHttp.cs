@@ -64,8 +64,12 @@ namespace Pomapy
                         ? RetryDelay(code, request.GetResponseHeader("Retry-After"), attempt) : -1;
                     if (wait < 0 || Time.realtimeSinceStartup + wait + 1 > deadline)
                     {
-                        string error = code == 429 ? "모델 요청 한도를 넘었습니다. 잠시 후 다시 해석하세요."
-                            : $"모델 호출 실패 (HTTP {code}). 서버 설정을 확인한 뒤 다시 해석하세요.";
+                        string error = code switch {
+                            429 => "모델 요청 한도를 넘었습니다 (HTTP 429). 잠시 후 다시 해석하세요.",
+                            >= 500 and <= 599 => $"Google 모델 서비스가 요청을 처리하지 못했습니다 (HTTP {code}). 잠시 후 다시 해석하세요.",
+                            0 => "Google 모델 서비스에 연결하지 못했습니다. 연결 상태를 확인한 뒤 다시 해석하세요.",
+                            _ => $"모델 호출 실패 (HTTP {code}). 서버의 키와 모델 ID를 확인하세요."
+                        };
                         finish(null, error);
                         yield break;
                     }

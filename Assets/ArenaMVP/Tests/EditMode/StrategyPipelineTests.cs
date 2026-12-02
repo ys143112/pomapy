@@ -8,12 +8,12 @@ using Pomapy;
 
 public class StrategyPipelineTests
 {
-    sealed class FakeJev : IJevClient
+    sealed class FakeChoices : IStrategyChoiceClient
     {
         readonly Queue<Func<JObject,JObject>> replies;
         public readonly List<float> deadlines = new List<float>();
 
-        public FakeJev(params Func<JObject,JObject>[] replies) =>
+        public FakeChoices(params Func<JObject,JObject>[] replies) =>
             this.replies = new Queue<Func<JObject,JObject>>(replies);
 
         public IEnumerator Ask(JObject state, JObject questions, float deadline, Func<bool> cancelled, Action<JObject,string> finish)
@@ -27,7 +27,7 @@ public class StrategyPipelineTests
     static JObject Choice(string value, double confidence = 1) =>
         new JObject { ["type"] = "choice", ["choice"] = value, ["confidence"] = confidence };
 
-    static (string json, string error, int callbacks) Interpret(string text, FakeJev client, Func<bool> cancelled = null)
+    static (string json, string error, int callbacks) Interpret(string text, FakeChoices client, Func<bool> cancelled = null)
     {
         string json = null, error = null;
         int callbacks = 0;
@@ -46,7 +46,7 @@ public class StrategyPipelineTests
     [TestCase("두 번 맞으면 후퇴", "hitsTaken", "Wait")]
     public void CountAndSubjectArePreserved(string text, string sensor, string normal)
     {
-        var client = new FakeJev(q =>
+        var client = new FakeChoices(q =>
         {
             var choices = (JObject)q["enterGuard"]["criteria"];
             var threshold = choices.Properties().Single(p => p.Name.StartsWith(sensor + "_") && p.Value.ToString().Contains("두 번"));
@@ -69,7 +69,7 @@ public class StrategyPipelineTests
     [TestCase("Wait", .2)]
     public void UnofferedOrUncertainActionCannotBeConfirmed(string action, double confidence)
     {
-        var client = new FakeJev(q => new JObject { ["shape"] = Choice("single"), ["normal"] = Choice(action, confidence) });
+        var client = new FakeChoices(q => new JObject { ["shape"] = Choice("single"), ["normal"] = Choice(action, confidence) });
         var result = Interpret("기다려", client);
         Assert.IsNull(result.json);
         StringAssert.Contains("기다려", result.error);
@@ -78,7 +78,7 @@ public class StrategyPipelineTests
 
     [Test] public void MissingClauseInReviewRejectsEntireDraft()
     {
-        var client = new FakeJev(q => new JObject { ["shape"] = Choice("single"), ["normal"] = Choice("Wait") },
+        var client = new FakeChoices(q => new JObject { ["shape"] = Choice("single"), ["normal"] = Choice("Wait") },
             q => new JObject { ["coverage"] = Choice("part1") });
         var result = Interpret("기다려, 그리고 순간이동해", client);
         Assert.IsNull(result.json);
@@ -88,7 +88,7 @@ public class StrategyPipelineTests
     [Test] public void LateAnswerAfterCancellationCannotPublishADraft()
     {
         bool cancel = false;
-        var client = new FakeJev(q => { cancel = true; return new JObject(); });
+        var client = new FakeChoices(q => { cancel = true; return new JObject(); });
         var result = Interpret("기다려", client, () => cancel);
         Assert.AreEqual(0, result.callbacks);
         Assert.AreEqual(1, client.deadlines.Count);

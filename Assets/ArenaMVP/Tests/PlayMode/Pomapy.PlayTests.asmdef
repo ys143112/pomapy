@@ -1,1 +1,1 @@
-{"name":"Pomapy.PlayTests","references":["Pomapy.Client","Pomapy.Shared","Pomapy.Server","Unity.ugui"],"optionalUnityReferences":["TestAssemblies"]}
+{"name":"Pomapy.PlayTests","references":["Pomapy.Client","Pomapy.Shared","Pomapy.Server","Unity.ugui"],"overrideReferences":true,"precompiledReferences":["nunit.framework.dll","Newtonsoft.Json.dll"],"optionalUnityReferences":["TestAssemblies"]}

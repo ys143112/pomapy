@@ -8,7 +8,7 @@ using Newtonsoft.Json.Linq;
 namespace Pomapy
 {
     // Keys point to server-owned rows and predicates. Model output never becomes executable JSON.
-    internal sealed class JevPlanChoices
+    internal sealed class StrategyPlanChoices
     {
         readonly JObject actionLabels = new JObject(), guardLabels = new JObject();
         readonly Dictionary<string,JArray> rows = new Dictionary<string,JArray>();
@@ -18,7 +18,7 @@ namespace Pomapy
         readonly FighterBuild build;
         internal readonly JObject Questions;
 
-        public JevPlanChoices(string sentence, FighterBuild build)
+        public StrategyPlanChoices(string sentence, FighterBuild build)
         {
             this.sentence = sentence;
             this.build = build;
@@ -136,17 +136,17 @@ namespace Pomapy
             actionLabels["unsupported"] = "이 중 원문이 요구한 행동을 표현할 수 없음";
             guardLabels["unsupported"] = "해당하는 관측과 원문 수치가 없음";
             Questions = new JObject {
-                ["shape"] = JevClient.Choice("원문 전체의 실행 구조는 무엇인가? 금지·횟수·순서·주체·단위까지 모두 보존해야 한다.", shapes),
-                ["normal"] = JevClient.Choice("조건 전 또는 조건이 거짓일 때 내 행동은? 단일 행동이면 그 행동. '두 번 맞히면'은 먼저 접근해 기본 공격, '맞으면'은 별도 지시 없으면 대기. 금지된 공격·추격을 추가하지 않는다.", actionLabels),
-                ["changed"] = JevClient.Choice("조건 충족 시 내 행동은 무엇인가? 공격 지시와 공격 금지를 구별한다.", actionLabels)
+                ["shape"] = GeminiStrategyClient.Choice("원문 전체의 실행 구조는 무엇인가? 금지·횟수·순서·주체·단위까지 모두 보존해야 한다.", shapes),
+                ["normal"] = GeminiStrategyClient.Choice("조건 전 또는 조건이 거짓일 때 내 행동은? 단일 행동이면 그 행동. '두 번 맞히면'은 먼저 접근해 기본 공격, '맞으면'은 별도 지시 없으면 대기. 금지된 공격·추격을 추가하지 않는다.", actionLabels),
+                ["changed"] = GeminiStrategyClient.Choice("조건 충족 시 내 행동은 무엇인가? 공격 지시와 공격 금지를 구별한다.", actionLabels)
             };
             if (excerpts.Count > 1)
-                Questions["problem"] = JevClient.Choice("실행하기 가장 어려운 지시의 원문 구절은? 문장 전체의 관계가 원인이면 whole.", excerpts);
+                Questions["problem"] = GeminiStrategyClient.Choice("실행하기 가장 어려운 지시의 원문 구절은? 문장 전체의 관계가 원인이면 whole.", excerpts);
             var comparisons = new JObject { ["lt"]="미만", ["le"]="이하", ["gt"]="초과", ["ge"]="이상", ["eq"]="정확히 같음 또는 참", ["ne"]="같지 않음 또는 거짓" };
             void AskGuard(string prefix, string purpose)
             {
-                Questions[prefix + "Guard"] = JevClient.Choice(purpose + " 관측값과 원문의 양은? 맞히면 직접 가한 명중, 맞으면 받은 명중이다.", guardLabels);
-                Questions[prefix + "Comparison"] = JevClient.Choice(purpose + " 비교는? N번 달성하거나 N초가 지나면 이상.", comparisons);
+                Questions[prefix + "Guard"] = GeminiStrategyClient.Choice(purpose + " 관측값과 원문의 양은? 맞히면 직접 가한 명중, 맞으면 받은 명중이다.", guardLabels);
+                Questions[prefix + "Comparison"] = GeminiStrategyClient.Choice(purpose + " 비교는? N번 달성하거나 N초가 지나면 이상.", comparisons);
             }
             AskGuard("enter", "평소 행동에서 다음 행동으로 바뀌는 조건의");
             AskGuard("return", "반복 시 두 번째 행동을 마치고 처음으로 돌아가는 조건의");
@@ -158,8 +158,8 @@ namespace Pomapy
                 foreach (var id in new[] { "normal", "changed" })
                 {
                     string when = id == "normal" ? "평소 행동" : "조건 달성 후 행동";
-                    Questions[id + "Cooldown"] = JevClient.Choice(when + "에서 내 스킬을 다시 쓸 때까지 어떻게 움직이는가? 별도 지시가 없으면 Wait.", fallback);
-                    Questions[id + "Route"] = JevClient.Choice(when + "에서 스킬 사거리 접근이나 재사용 대기 중 적 불장판을 우회하라고 했는가?",
+                    Questions[id + "Cooldown"] = GeminiStrategyClient.Choice(when + "에서 내 스킬을 다시 쓸 때까지 어떻게 움직이는가? 별도 지시가 없으면 Wait.", fallback);
+                    Questions[id + "Route"] = GeminiStrategyClient.Choice(when + "에서 스킬 사거리 접근이나 재사용 대기 중 적 불장판을 우회하라고 했는가?",
                         new JObject { ["direct"] = "별도 우회 지시 없음", ["avoid"] = "적 불장판을 피해 이동" });
                 }
             }
@@ -192,7 +192,7 @@ namespace Pomapy
         internal string Excerpt(JObject answers)
         {
             if (Questions["problem"] == null) return sentence;
-            try { return (string)excerpts[JevClient.Read(answers, Questions, "problem")]; }
+            try { return (string)excerpts[GeminiStrategyClient.Read(answers, Questions, "problem")]; }
             catch (FormatException) { return sentence; }
         }
 
@@ -200,7 +200,7 @@ namespace Pomapy
         {
             var choices = (JObject)excerpts.DeepClone();
             choices["ok"] = "모든 지시와 수치, 주체, 순서, 금지를 보존했고 임의 행동도 없음";
-            return new JObject { ["coverage"] = JevClient.Choice(
+            return new JObject { ["coverage"] = GeminiStrategyClient.Choice(
                 "원문과 서버의 실행 미리보기를 대조해 처음 누락되거나 달라진 구절을 선택한다. " +
                 "두 번 맞히기 전에는 교전이 가능한지, 피격과 명중을 구분하는지, 금지한 추격·공격을 하는지도 본다. 모두 맞을 때만 ok.",
                 choices) };
@@ -208,7 +208,7 @@ namespace Pomapy
 
         internal Strategy Compile(JObject answers)
         {
-            string Pick(string id) => JevClient.Read(answers, Questions, id);
+            string Pick(string id) => GeminiStrategyClient.Read(answers, Questions, id);
             string shape = Pick("shape");
             if (shape == "unsupported") throw new FormatException("현재 빌드와 지원하는 행동·조건으로 이 지시를 모두 표현할 수 없습니다.");
             if (shape == "dodgeReturn") return Strategy.Parse(StrategyCompiler.DodgeAndReturnPlan, build);
