@@ -22,6 +22,8 @@ namespace Pomapy
             public readonly Dictionary<string,Vector2> savedPositions = new Dictionary<string,Vector2>(StringComparer.Ordinal);
             public Vector2 stageForward;
             public Waypoint lastWaypoint;
+            public MovementUtility lastUtility;
+            public MovementCandidate? previousUtilityCandidate;
             public string reason = "작전 시작";
             public void Enter(int next, int tick, double travelled, string why)
             {
@@ -31,6 +33,8 @@ namespace Pomapy
                 orbitLeftDegrees = 0;
                 stageStart = null;
                 lastWaypoint = null;
+                lastUtility = null;
+                previousUtilityCandidate = null;
                 hits = taken = 0;
                 casts = damageDealt = damageTaken = 0;
                 reason = why;
@@ -55,6 +59,8 @@ namespace Pomapy
             public Vector2 duelStart;
             public double hpRatio, enemyHpRatio, distance, centerDistance, wallDistance, travelled;
             public double attackCooldownSeconds, skillCooldownSeconds;
+            public int hp, enemyHp, incomingProjectileDamage;
+            public bool activeSkillsAllowed, enemyFirePulseDue;
             public int tick;
             public bool recentHit, attackReady, enemyClosing, enemyWindingUp, skillReady, inSkillRange, inEnemyFire, inOwnGrove, counterReady, incomingBolt;
             public bool enemyRetreating, enemyInMeleeRange, enemyInOwnFire, ownGroveActive, enemyGuarding, recentMiss, recentDamage, projectileOnCourse;
@@ -170,6 +176,7 @@ namespace Pomapy
         internal sealed class Intent
         {
             public Waypoint waypoint;
+            public MovementUtility utility;
             public Move move;
             public bool band, strike;
             public bool avoidEnemyFire;
@@ -191,6 +198,25 @@ namespace Pomapy
                 return distance < min ? Move.Retreat : distance > max ? Move.Approach : Move.Wait;
             }
 
+            public Move SelectMove(FighterBuild build, Observation observation, Memory memory, out MovementDecision? flexible)
+            {
+                bool canAttack = observation.attackReady && observation.InMeleeRange(build);
+                flexible = null;
+                if (utility == null || (strike && canAttack))
+                {
+                    memory.lastUtility = null;
+                    memory.previousUtilityCandidate = null;
+                    return Choose(observation.distance, canAttack, memory.orbitLeftDegrees);
+                }
+
+                var previous = memory.lastUtility == utility ? memory.previousUtilityCandidate : null;
+                var choice = utility.Choose(build, observation, previous);
+                memory.lastUtility = utility;
+                memory.previousUtilityCandidate = choice.candidate;
+                flexible = choice;
+                return choice.move;
+            }
+
             // Range takes priority when both range and cooldown block the selected attack.
             public Move ResolveAttack(Move selected, bool inRange, bool ready)
             {
@@ -198,8 +224,8 @@ namespace Pomapy
                 return ready ? selected : onCooldown;
             }
 
-            public string Description => (band ? $"{min:0.##}~{max:0.##}m 유지" +
-                (move == Move.Wait ? "" : " + " + Label(move)) : waypoint?.Description ?? Label(move)) +
+            public string Description => (utility?.Description ?? (band ? $"{min:0.##}~{max:0.##}m 유지" +
+                (move == Move.Wait ? "" : " + " + Label(move)) : waypoint?.Description ?? Label(move))) +
                 (orbitDegrees > 0 ? $" · 이 단계에서 {orbitDegrees:0.###}도 돌면 정지" : "") +
                 (strike ? " · 사거리와 쿨다운 충족 시 기본 공격 우선" : "");
 
@@ -231,9 +257,10 @@ namespace Pomapy
 
         // Shared by the battle tick and the strategy reviewer's independent opening examples.
         // A caster closes only to casting range to start a skill. While it recharges, Approach uses melee range.
-        internal static Move ResolveMove(Intent intent, Move selected, FighterBuild build, Observation observation, out float approachRange, out Vector2? aimApproach)
+        internal static Move ResolveMove(Intent intent, Move selected, FighterBuild build, Observation observation,
+            out float approachRange, out Vector2? aimApproach, MovementDecision? flexible = null)
         {
-            approachRange = build.range;
+            approachRange = flexible?.approachRange ?? build.range;
             aimApproach = null;
             Move actual = selected;
             if (selected is Move.BasicAttack or Move.AimedStrike or Move.UseSkill)
@@ -385,6 +412,11 @@ namespace Pomapy
         static Intent ParseIntent(JToken token, FighterBuild build)
         {
             if (token is not JObject spec) return ParseCoreIntent(token, build);
+            if (spec["utility"] != null)
+            {
+                Fields(spec, "utility");
+                return new Intent { move = Move.Wait, utility = ParseMovementUtility(spec["utility"], build) };
+            }
             var body = (JObject)spec.DeepClone();
             var avoid = body["avoid"];
             var degrees = body["degrees"];
@@ -562,7 +594,8 @@ namespace Pomapy
                 duelStart = new Vector2(-3, 0),
                 hpRatio = hp, enemyHpRatio = 1, distance = distance, centerDistance = centerDistance,
                 wallDistance = Math.Max(0, BattleSimulation.CourtHalfDepth * (1 - centerDistance / BattleSimulation.CourtRadius)),
-                enemyInMeleeRange = distance <= build.range + .00001f, attackReady = attackReady, skillReady = skillReady,
+                hp = (int)Math.Ceiling(build.maxHp * hp), enemyHp = build.maxHp, enemyInMeleeRange = distance <= build.range + .00001f,
+                attackReady = attackReady, skillReady = skillReady,
                 attackCooldownSeconds = attackReady ? 0 : Math.Max(1, build.interval / 2) / (double)MatchController.Hz,
                 skillCooldownSeconds = SkillBuilds.Active(build.skill) ? (skillReady ? 0 : SkillBuilds.Cooldown(build.skill) / (2d * MatchController.Hz)) : double.NaN,
                 inSkillRange = SkillBuilds.InRange(build.skill,distance)
@@ -571,9 +604,10 @@ namespace Pomapy
 
         string ExampleDecision(FighterBuild build, Observation o, Memory memory)
         {
+            o.activeSkillsAllowed = ActiveSkillPolicy != SkillPolicy.Disabled;
             var intent = Evaluate(o, memory, out var name, out _);
-            var selected = intent.Choose(o.distance, o.attackReady && o.InMeleeRange(build), memory.orbitLeftDegrees);
-            var actual = ResolveMove(intent, selected, build, o, out float approachRange, out var aimApproach);
+            var selected = intent.SelectMove(build, o, memory, out var flexible);
+            var actual = ResolveMove(intent, selected, build, o, out float approachRange, out var aimApproach, flexible);
             if (actual == Move.GoTo && !intent.waypoint.NextDestination(o, memory).HasValue) actual = Move.Wait;
             string action = actual == Move.UseSkill ? SkillBuilds.ActionLabel(build.skill) : Label(actual);
             if (actual == Move.GoTo) action = intent.waypoint.Description;
@@ -585,6 +619,7 @@ namespace Pomapy
             }
             if (aimApproach.HasValue) action += " (조준점이 닿는 자리까지)";
             else if (ClosesToRange(actual) && intent.configuredAttack) action += $" (상대와 {approachRange:0.##}m까지)";
+            if (flexible.HasValue) action += " · 상황 판단 · " + flexible.Value.Label;
             if (intent.band && (actual == Move.StrafeLeft || actual == Move.StrafeRight)) action += " + " + intent.Description;
             if (intent.orbitDegrees > 0 && !intent.band && actual == intent.move) action += $" (목표 {intent.orbitDegrees:0.###}도)";
             if (intent.avoidEnemyFire && actual != Move.Wait && actual != Move.UseSkill && actual != Move.BasicAttack && actual != Move.AimedStrike)
@@ -627,7 +662,8 @@ namespace Pomapy
             bool Uses(Guard[] guards) => guards.Any(guard => watched.Contains(guard.sensor));
             if (interrupts.Any(edge => Uses(edge.all))) return 0;
             return Array.FindIndex(stages, stage => stage.edges.Any(edge => Uses(edge.all)) || stage.rules.Any(rule =>
-                Uses(rule.all) || rule.intent.move == move || rule.intent.onCooldown == move || rule.intent.onOutOfRange == move));
+                Uses(rule.all) || rule.intent.move == move || rule.intent.onCooldown == move || rule.intent.onOutOfRange == move ||
+                rule.intent.utility?.AllowsHazardResponse(move) == true));
         }
 
         // Independent mid-fight examples: 3m apart, self free to act, no stage history.
@@ -660,6 +696,7 @@ namespace Pomapy
                 var o = neutral;
                 o.incomingBolt = o.projectileOnCourse = true;
                 o.incomingFrost = o.frostOnCourse = true;
+                o.incomingProjectileDamage = SkillBuilds.FrostDamage;
                 Add(bolt, "상대 서리창의 남은 탄도가 내 위치를 지남", o);
                 o.projectileOnCourse = false;
                 o.frostOnCourse = false;
@@ -670,6 +707,7 @@ namespace Pomapy
             {
                 var o = neutral;
                 o.inEnemyFire = true;
+                o.enemyFirePulseDue = true;
                 Add(field, "내 발밑에 상대 불장판이 깔려 첫 피해를 앞둠", o);
             }
             int grove = ContextStage(Move.ReturnToGrove, "ownGroveActive", "inOwnGrove");

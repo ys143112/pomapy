@@ -73,6 +73,7 @@ namespace Pomapy
             public Vector2? waypoint;
             public float waypointStopDistance;
             public bool automaticSkill;
+            public Strategy.MovementDecision? flexible;
         }
 
         void StartStrategy(int p)
@@ -95,8 +96,8 @@ namespace Pomapy
                 StartStrategy(p);
             }
             var b = Builds[p];
+            var strategy = match.Active(p);
             bool attackReady = State.combatTick >= s.nextAttack;
-            bool canAttack = distance <= b.range + .00001f && attackReady;
             var enemy = State.seats[1-p];
             var position = new Vector2(s.x, s.z);
             var previousPosition = position - new Vector2(s.stepX, s.stepZ);
@@ -111,6 +112,7 @@ namespace Pomapy
                 position = position, enemyPosition = new Vector2(enemy.x, enemy.z), previousEnemyStep = new Vector2(enemy.stepX, enemy.stepZ),
                 duelStart = duelStarts[p],
                 hpRatio = (double)s.hp / s.maxHp, enemyHpRatio = (double)enemy.hp / enemy.maxHp, distance = distance, tick = tick,
+                hp = s.hp, enemyHp = enemy.hp, activeSkillsAllowed = strategy.ActiveSkillPolicy != Strategy.SkillPolicy.Disabled,
                 centerDistance = position.magnitude, wallDistance = Mathf.Min(CourtHalfWidth - Mathf.Abs(s.x), CourtHalfDepth - Mathf.Abs(s.z)),
                 travelled = s.travelled,
                 recentHit = tick < s.recentUntil, recentMiss = Recent(s.lastMiss), recentDamage = Recent(s.lastImpactTick) && s.lastDamageTaken > 0,
@@ -121,34 +123,37 @@ namespace Pomapy
                 skillCooldownSeconds = SkillBuilds.Active(s.skill) ? Math.Max(0, s.job.nextCast - tick) / (double)Hz : double.NaN,
                 inSkillRange = SkillBuilds.InRange(s.skill, distance),
                 inEnemyFire = InsideZone(enemy, s, SkillBuild.FireField),
+                enemyFirePulseDue = PulseDue(enemy, s, SkillBuild.FireField),
                 enemyInOwnFire = InsideZone(s, enemy, SkillBuild.FireField),
                 incomingBolt = incomingBolt, projectileOnCourse = projectileOnCourse,
+                incomingProjectileDamage = !incomingBolt ? 0 : enemy.skill == SkillBuild.Frost ? SkillBuilds.FrostDamage : SkillBuilds.FireImpact,
                 projectileInFlight = incomingBolt && tick >= enemy.lastSkillTick + SkillBuilds.ThrowTicks,
                 incomingFrost = enemy.skill == SkillBuild.Frost && incomingBolt,
                 frostOnCourse = enemy.skill == SkillBuild.Frost && projectileOnCourse,
                 inOwnGrove = InsideZone(s, s, SkillBuild.Grove), ownGroveActive = ZoneActive(s, SkillBuild.Grove),
                 counterReady = s.job.counterUntil > tick, enemyGuarding = InsideGuard(enemy),
                 enemyClosing = enemy.closing, enemyRetreating = enemyOffset.magnitude > previousEnemyOffset.magnitude + .001f,
-                enemyWindingUp = enemy.windupUntil >= tick, enemyInMeleeRange = distance <= Builds[1-p].range + .00001f
+                enemyWindingUp = enemy.windupUntil >= tick,
+                enemyInMeleeRange = distance <= Builds[1-p].range + .00001f
             };
             Strategy.Intent intent = null;
             Move selected;
             int rule;
-            var strategy = match.Active(p);
+            Strategy.MovementDecision? flexible = null;
             if (strategy.HasStages)
             {
                 intent = strategy.Evaluate(observation,memory[p],out s.stage,out rule);
                 s.stageReason = memory[p].reason;
-                selected = intent.Choose(distance,canAttack,memory[p].orbitLeftDegrees);
+                selected = intent.SelectMove(b, observation, memory[p], out flexible);
             }
             else selected = strategy.Select(observation.hpRatio,distance,observation.recentHit,out rule,attackReady);
             var d = new Decision {
-                selected = selected, rule = rule, intent = intent, orbitPivot = observation.enemyPosition
+                selected = selected, rule = rule, intent = intent, orbitPivot = observation.enemyPosition, flexible = flexible
             };
             if (!Strategy.Permitted(selected,b) || s.windupUntil >= 0 || s.job.castUntil > State.combatTick)
                 d.actual = Move.Wait;
             else
-                d.actual = Strategy.ResolveMove(intent, selected, b, observation, out d.approachRange, out d.aimApproach);
+                d.actual = Strategy.ResolveMove(intent, selected, b, observation, out d.approachRange, out d.aimApproach, flexible);
             if (s.windupUntil < 0 && s.job.castUntil <= tick && strategy.ActiveSkillPolicy == Strategy.SkillPolicy.Auto &&
                 TryChooseAutomaticSkill(s, observation, d.actual, out var automaticTarget))
             {
@@ -336,7 +341,11 @@ namespace Pomapy
                 float step = Mathf.Min(maxStep, Strategy.ClosesToRange(other) ? gap * 0.5f : gap);
                 end = InsideCourt(start + toward * step);
             }
-            else if (d.actual == Move.Retreat) end = RetreatPosition(p, start, -toward, opponent, maxStep);
+            else if (d.actual == Move.Retreat)
+            {
+                float step = d.flexible?.retreatRange is float limit ? Mathf.Min(maxStep, Mathf.Max(0, limit - distance)) : maxStep;
+                end = step > 0 ? RetreatPosition(p, start, -toward, opponent, step) : start;
+            }
             else if (IsStrafe(d.actual)) end = StrafePosition(start, opponent, toward, d.actual, other, maxStep);
             else if (IsDisengage(d.actual)) end = DisengagePosition(p, start, toward, opponent, d.actual, maxStep);
             else if (!TryTacticalStep(p, d, other, start, opponent, toward, maxStep, out end)) return;
@@ -557,12 +566,15 @@ namespace Pomapy
                 s.selected += $" · 선회 {Math.Max(0, progress):0.#}/{d.intent.orbitDegrees:0.#}도";
             }
             if (d.intent?.avoidEnemyFire == true) s.selected += " · 불장판 우회";
+            if (d.flexible.HasValue) s.selected += " · 상황 판단 · " + d.flexible.Value.Label;
             s.action = d.actual == Move.UseSkill ? SkillBuilds.ActionLabel(s.skill) : Strategy.Label(d.actual);
             if (d.automaticSkill) s.action += " · 자동";
             s.rule = d.rule;
             if (d.actual == Move.BasicAttack)
                 s.nextAttack = State.combatTick + Builds[p].interval;
-            Record("Decision", p, new { s.hp, distance, distanceAfter = after, s.stage, s.stageReason, hitsDealt = memory[p].hits, hitsTaken = memory[p].taken, stageTicks = State.combatTick - memory[p].entered, rule = d.rule, selected = d.selected.ToString(), actual = d.actual.ToString(), intent = s.selected });
+            string utilityCandidate = d.flexible?.candidate?.ToString();
+            float? utilityScore = utilityCandidate == null ? null : d.flexible?.score;
+            Record("Decision", p, new { s.hp, distance, distanceAfter = after, s.stage, s.stageReason, hitsDealt = memory[p].hits, hitsTaken = memory[p].taken, stageTicks = State.combatTick - memory[p].entered, rule = d.rule, selected = d.selected.ToString(), actual = d.actual.ToString(), intent = s.selected, utilityCandidate, utilityScore });
         }
     }
 }

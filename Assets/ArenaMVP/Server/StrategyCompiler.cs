@@ -37,6 +37,7 @@ skill과 skillEffect는 장착한 빌드다. actions에 UseSkill이 있으면 �
 hitsDealt(내가 맞힘), hitsTaken(내가 맞음), stageSeconds는 단계 진입 시 0. 적중/피격은 공격 시도가 아니라 확정된 타격 후 다음 틱부터 보인다. combatSeconds는 경기 시작 기준. 편집 중 시계 정지.
 관측값과 타입은 sensors를 따른다. 숫자 비교는 < <= > >= == !=, 불리언은 == !=. HP %를 0~1로. N번 뒤에는 해당 횟수 >= N. 적중 기준과 피격 기준을 뒤집지 마라.
 각 단계 rules는 1~12개. 처음 일치한 행동, 끝 행만 all:[] 필수. do는 행동 ID 또는 아래 이동·조준·거리 설정 객체다. 객체 필드명은 예시의 대소문자를 지킨다. 예: ""3미터 간격을 유지해""는 rules:[{""all"":[],""do"":{""min"":2.9,""max"":3.1}}]. 원하는 범위 안이면 대기한다.
+원문에서 행동을 정하지 않은 교전 구간은 do:{""utility"":{""style"":""Balanced"",""candidates"":[...]}}로 남긴다. '상황 봐서 싸워', '잘 싸워'는 Balanced, '공격적으로 싸워'는 Aggressive, '안전하게 싸워'는 Cautious. 후보는 utilityActions의 ID 중 서로 다른 두 개 이상. 제한이 없으면 가능한 후보를 모두 넣어라. Approach 접근, KeepDistance 거리 조절, EvadeProjectile 투사체 회피, ExitEnemyField 장판 탈출, BasicAttack 기본 공격, Wait 대기다. 공격 제한이 있으면 BasicAttack을 제외한다. 다가가지 말라는 제한에는 접근할 수 있는 Approach와 KeepDistance를 제외한다. 선호 거리만 '가능하면 3m'처럼 느슨하게 요청한 경우에만 KeepDistance와 함께 preferredDistance:3을 넣는다. 거리·방향·대기·후퇴·복귀·공격 등의 행동이나 조건을 정한 행은 원래 do 형식으로 쓴다. 예: 'HP 30% 아래면 후퇴, 평소엔 상황 봐서 싸워'는 조건 행 Retreat와 기본 Utility 행. '공격할 때까지 기다려', '후퇴만 해', '항상 3m 유지'처럼 행동을 정한 구간을 Utility로 바꾸지 마라. 별도 행동 없이 스킬 조건만 지정했다면 그 조건은 UseSkill 행, 다른 상황은 Utility 행으로 두되 대기·이동·공격 금지 같은 제한을 지켜라. '조건에서만 공격'의 그 밖 구간에는 기본 공격과 스킬을 임의로 허용하지 마라.
 공격 설정 예: ""오는 길에 장판을 깔고, 안 닿으면 기다리고, 다시 쓸 수 있을 때까지 오른쪽으로 빠져"" → do:{""action"":""UseSkill"",""target"":""Lead"",""onOutOfRange"":""Wait"",""onCooldown"":""DisengageRight""}. action은 보유한 BasicAttack, AimedStrike, UseSkill 중 하나. target은 UseSkill에서만 skillTargets의 ID 또는 지원되는 offsetTarget 객체를 쓴다. Enemy는 현재 위치, Lead는 관측된 이동에 따른 예상 위치, Self는 내 발밑으로 상대 거리와 무관하다. “내 발밑”에는 inSkillRange 조건을 붙이지 않는다.
 onOutOfRange와 onCooldown은 fallbackActions의 이동 또는 대기다. 생략하면 Wait. 사거리 밖을 먼저 판단하고, 사거리 안에서만 재사용 여부를 본다. 시전·예고 준비가 끝나야 움직인다. 명시한 대체 행동을 수행하려면 같은 행의 all에 그 분기를 막는 거리·준비 조건을 넣지 않는다. “쫓지 마”에는 접근 대안을 넣지 않는다. “스킬이 닿을 때까지 접근”은 onOutOfRange:Approach. 재사용 중에 다른 공격을 지시하면 별도 rules로 표현한다. 공격 설정 객체에는 strike:true를 붙이지 않는다.
 “화염탄을 던져”처럼 상대에게 스킬을 쓰라고만 했으면, 위치 고정·추격 금지·목표 거리 지시가 없는 한 스킬 사거리까지 접근하게 한다. 자기 위치 시전에는 onOutOfRange를 생략한다. 조준 방식을 지정하지 않았으면 그 빌드의 기본 조준을 사용한다.
@@ -97,6 +98,7 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
                     sentence = "창을 피한 뒤 방금 있던 자리로 돌아와", plan = JObject.Parse(DodgeAndReturnPlan)
                 } : null,
                 fallbackActions = Strategy.AvailableFallbacks(build).Select(move => move.ToString()),
+                utilityActions = Strategy.AvailableUtilityMoves(build),
                 skillTargets = SkillBuilds.SupportedTargets(build.skill).ToDictionary(target => target.ToString(), SkillBuilds.TargetLabel),
                 waypoints = Strategy.AvailableWaypoints(build),
                 offsetTarget = SkillBuilds.SupportsOffsetTarget(build.skill) ? new {
@@ -166,6 +168,7 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
                 system = Contract + @"
 지금은 작전 검토 단계다. 원문 각 절(이동 목표/공격/거리/금지/쿨다운/단계 전환)을 검증된 미리보기와 openingExamples에 대조한다.
 액티브 스킬의 기본 자동 사용과 명시 조건·금지를 skillPolicy로 구별한다. openingExamples와 contextExamples의 행동은 규칙의 기본 행동이며, Auto 시전은 실행기가 이 행동 위에서 별도로 판단한다.
+명시된 행동에 Utility를 사용하거나 판단을 열어 둔 교전 구간에 Wait 한 가지를 억지로 선택하지 마라. Utility 후보와 거리 선호에 원문의 금지·조건을 반영했는지 확인한다. Utility가 허용된 구간의 예시는 관측 결과를 바탕으로 선택한 후보이며, 확정된 규칙의 수정 결과가 아니다.
 openingExamples는 서로 독립적인 시작 상황이며 과거 사건이 없다. 반복·횟수·사건에 대해서는 단계 전환과 단계 내 기억을 직접 검사한다.
 contextExamples는 전투 도중 관측할 수 있는 상황을 가정해 같은 판정으로 선택한 행동이다. 투사체가 준비 중인 경우와 실제 내 위치를 지나는 경우, 지대의 안·밖·만료, 이동 목표와 다음 행동을 원문에 대조한다.
 회피 후 직전 자리 복귀가 있으면 회피 시작 시 위치 저장, 서리창 비행 종료 후 SavedPosition 복귀, 도착 후 다음 행동을 차례로 확인한다. 회피로 탄도를 벗어났어도 창이 날아가는 중이면 원래 자리로 돌아가지 않는다. request.dodgeAndReturnExample은 단독 지시의 예시다. 복합 지시는 해당 절만 참고하고 다른 지시를 보존한다.
