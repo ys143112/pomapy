@@ -59,6 +59,7 @@ namespace Pomapy
             public bool recentHit, attackReady, enemyClosing, enemyWindingUp, skillReady, inSkillRange, inEnemyFire, inOwnGrove, counterReady, incomingBolt;
             public bool enemyRetreating, enemyInMeleeRange, enemyInOwnFire, ownGroveActive, enemyGuarding, recentMiss, recentDamage, projectileOnCourse;
             public bool enemyMissedStrike, enemyMissedProjectile;
+            public bool incomingFrost, frostOnCourse;
             public bool InMeleeRange(FighterBuild build) => distance <= build.range + .00001f;
         }
 
@@ -114,6 +115,8 @@ namespace Pomapy
             ["skillReady"] = new Sensor("선택 빌드의 발동 조건 준비", null, 1, (o,m) => o.skillReady ? 1 : 0),
             ["inSkillRange"] = new Sensor("상대가 스킬 사거리 안 (자기 전용 스킬은 항상 참)", null, 1, (o,m) => o.inSkillRange ? 1 : 0),
             ["incomingBolt"] = new Sensor("상대 투사체 준비 또는 비행 중", null, 1, (o,m) => o.incomingBolt ? 1 : 0),
+            ["incomingFrost"] = new Sensor("상대 서리창 준비 또는 비행 중", null, 1, (o,m) => o.incomingFrost ? 1 : 0),
+            ["frostOnCourse"] = new Sensor("상대 서리창의 남은 경로에 내 위치가 들어감 (투척 준비 포함)", null, 1, (o,m) => o.frostOnCourse ? 1 : 0),
             ["projectileOnCourse"] = new Sensor("지금 멈춰 있으면 상대 투사체의 남은 경로에 들어감 (투척 준비 포함)", null, 1, (o,m) => o.projectileOnCourse ? 1 : 0),
             ["inEnemyFire"] = new Sensor("상대 불장판 안", null, 1, (o,m) => o.inEnemyFire ? 1 : 0),
             ["enemyInOwnFire"] = new Sensor("상대가 내가 깐 불장판 안에 있음", null, 1, (o,m) => o.enemyInOwnFire ? 1 : 0),
@@ -625,14 +628,16 @@ namespace Pomapy
                 o.previousEnemyStep = new Vector2(-toward.y, toward.x) * (build.moveSpeed / MatchController.Hz);
                 Add(offsetStage, "같은 거리에서 상대가 내 시야의 왼쪽으로 이동, 스킬 재사용 준비 완료", o);
             }
-            int bolt = ContextStage(Move.EvadeProjectile, "incomingBolt", "projectileOnCourse");
+            int bolt = ContextStage(Move.EvadeProjectile, "incomingBolt", "projectileOnCourse", "incomingFrost", "frostOnCourse");
             if (bolt >= 0)
             {
                 var o = neutral;
                 o.incomingBolt = o.projectileOnCourse = true;
-                Add(bolt, "상대 화염탄의 남은 탄도가 내 위치를 지남", o);
+                o.incomingFrost = o.frostOnCourse = true;
+                Add(bolt, "상대 서리창의 남은 탄도가 내 위치를 지남", o);
                 o.projectileOnCourse = false;
-                Add(bolt, "같은 화염탄이 내 옆으로 빗겨 가는 탄도", o);
+                o.frostOnCourse = false;
+                Add(bolt, "같은 서리창이 내 옆으로 빗겨 가는 탄도", o);
             }
             int field = ContextStage(Move.ExitEnemyField, "inEnemyFire");
             if (field >= 0)

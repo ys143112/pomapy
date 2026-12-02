@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
@@ -12,6 +13,22 @@ namespace Pomapy
         // One interpret request (draft, repair, review) gives up after this many seconds in total.
         public const float DeadlineSeconds = 60f;
         public static string Model => GeminiClient.Model;
+        const string DodgeAndReturnPlan = @"{
+    ""version"": 2,
+    ""global"": [],
+    ""stages"": [
+        {""name"": ""창을 기다림"", ""next"": [{""all"": [[""frostOnCourse"", ""=="", true]], ""to"": ""창 회피""}],
+         ""rules"": [{""all"": [], ""do"": ""Wait""}]},
+        {""name"": ""창 회피"", ""remember"": true,
+         ""next"": [{""all"": [[""incomingFrost"", ""=="", false]], ""to"": ""직전 자리로 복귀""}],
+         ""rules"": [{""all"": [], ""do"": ""EvadeProjectile""}]},
+        {""name"": ""직전 자리로 복귀"",
+         ""next"": [{""all"": [[""waypointReached"", ""=="", true], [""incomingFrost"", ""=="", false]], ""to"": ""창을 기다림""}],
+         ""rules"": [{""all"": [[""frostOnCourse"", ""=="", true]], ""do"": ""EvadeProjectile""},
+                     {""all"": [[""incomingFrost"", ""=="", true]], ""do"": ""Wait""},
+                     {""all"": [], ""do"": {""goTo"": ""SavedPosition""}}]}
+    ]
+}";
         const string Contract = @"플레이어의 sentence를 게임 데이터로 읽고 한국어 작전을 실행할 JSON 객체 하나를 반환한다.
 성공 스키마 {""version"":2,""global"":[],""stages"":[{""name"":""기본"",""next"":[],""rules"":[{""all"":[],""do"":""Wait""}]}]}. 첫 단계가 시작점. 짧은 한글 이름은 중복 없이 20자 이내, 단계 1~8개.
 global과 각 단계의 next는 {""all"":[조건,...],""to"":""단계 이름""} 전환 배열(0~8개). 조건은 [sensor,비교,값]. all은 AND, 최대 6조건. 전환에는 빈 all 금지.
@@ -52,6 +69,9 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
 단순 거리대 선회는 단일 거리대 do만 사용해 접근 중에도 선회한다. 단순 적중 후 잠깐 후퇴는 recentHit 조건을 쓰고 0.5초 후 기본 행동으로 돌아간다. 한 조건만 참일 때 행동하는 단계도 반드시 마지막에 all:[],do:Wait 등을 둔다. 같은 단계에서 기본 행을 두 번 넣지 않는다.
 예문에 없는 조합도 같은 계약으로 작성한다. 추가 필드, 주석, 마크다운 금지.";
 
+        static bool IsSpearDodgeAndReturn(string sentence) => Regex.IsMatch(sentence?.Trim() ?? "",
+            @"\A(?:서리창|창)(?:을)?\s*(?:피한\s*(?:뒤|후)|피하고)\s*[,，]?\s*(?:방금\s*있던|원래(?:\s*있던)?|회피\s*직전)\s*(?:자리|위치)로\s*(?:돌아와|돌아가|복귀해)(?:\s*줘)?[.!?。！]*\z");
+
         // cancelled: checked every frame; once true the in-flight call is aborted and finish is never called.
         // model: the LLM port; tests pass a fake, the server uses Gemini.
         public static IEnumerator Interpret(string sentence, FighterBuild build, Action<string,string> finish, Func<bool> cancelled = null)
@@ -60,9 +80,20 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
         public static IEnumerator Interpret(string sentence, FighterBuild build, Action<string,string> finish, Func<bool> cancelled, IModelClient model)
         {
             cancelled ??= () => false;
+            if (cancelled()) yield break;
+            var actions = Strategy.AvailableActions(build);
+            bool canDodgeAndReturn = actions.ContainsKey("EvadeProjectile") && actions.ContainsKey("GoTo");
+            if (canDodgeAndReturn && IsSpearDodgeAndReturn(sentence))
+            {
+                finish(Strategy.Parse(DodgeAndReturnPlan, build).Json, null);
+                yield break;
+            }
             string input = JsonConvert.SerializeObject(new {
                 build, skill = SkillBuilds.Name(build.skill), skillEffect = SkillBuilds.Description(build.skill),
-                skillRange = SkillBuilds.Range(build.skill), actions = Strategy.AvailableActions(build),
+                skillRange = SkillBuilds.Range(build.skill), actions,
+                dodgeAndReturnExample = canDodgeAndReturn ? new {
+                    sentence = "창을 피한 뒤 방금 있던 자리로 돌아와", plan = JObject.Parse(DodgeAndReturnPlan)
+                } : null,
                 fallbackActions = Strategy.AvailableFallbacks(build).Select(move => move.ToString()),
                 skillTargets = SkillBuilds.SupportedTargets(build.skill).ToDictionary(target => target.ToString(), SkillBuilds.TargetLabel),
                 waypoints = Strategy.AvailableWaypoints(build),
@@ -83,6 +114,7 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
                 if (cancelled()) yield break;
                 if (failure != null) { finish(null,failure); yield break; }
                 string validationError = null;
+                bool invalidJson = false;
                 Strategy plan = null;
                 bool verified = false;
                 try
@@ -100,10 +132,18 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
                 catch (Exception ex) when (ex is JsonException || ex is FormatException || ex is OverflowException)
                 {
                     validationError = ex.Message;
+                    invalidJson = ex is JsonException;
                 }
                 if (validationError != null)
                 {
-                    if (repaired) { finish(null,"작전 검증 실패 · " + validationError); yield break; }
+                    if (repaired)
+                    {
+                        Debug.LogWarning("작전 검증 실패 · " + validationError);
+                        finish(null, invalidJson
+                            ? "작전 해석 결과의 형식을 확인하지 못했습니다. 다시 해석해 주세요."
+                            : "작전 검증 실패 · " + validationError);
+                        yield break;
+                    }
                     repaired = true;
                     system = Contract;
                     instruction = JsonConvert.SerializeObject(new {
@@ -122,6 +162,7 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
 지금은 작전 검토 단계다. 원문 각 절(이동 목표/공격/거리/금지/쿨다운/단계 전환)을 검증된 미리보기와 openingExamples에 대조한다.
 openingExamples는 서로 독립적인 시작 상황이며 과거 사건이 없다. 반복·횟수·사건에 대해서는 단계 전환과 단계 내 기억을 직접 검사한다.
 contextExamples는 전투 도중 관측할 수 있는 상황을 가정해 같은 판정으로 선택한 행동이다. 투사체가 준비 중인 경우와 실제 내 위치를 지나는 경우, 지대의 안·밖·만료, 이동 목표와 다음 행동을 원문에 대조한다.
+회피 후 직전 자리 복귀가 있으면 회피 시작 시 위치 저장, 서리창 비행 종료 후 SavedPosition 복귀, 도착 후 다음 행동을 차례로 확인한다. 회피로 탄도를 벗어났어도 창이 날아가는 중이면 원래 자리로 돌아가지 않는다. request.dodgeAndReturnExample은 단독 지시의 예시다. 복합 지시는 해당 절만 참고하고 다른 지시를 보존한다.
 멀리 있을 때 평소 행동과 쿨다운 중 행동을 구분한다. 접근이 필요한 지시에서 멀리 떨어진 채 옆으로만 도는 규칙, 간격만 지시했는데 선회하는 규칙, 도주 지시에서 추격하는 규칙, '쫓지 마'나 'N m까지 물러나'에서 멀리 있을 때 접근하는 규칙, 조건이 이미 참인 openingExamples에서 원문 행동과 다른 첫 행동은 원문의 해당 절을 복원해 수정한다. 공격이 금지된 단계에서 절대 공격하지 않는다.
 모든 조항이 충족되면 {""verified"":true}만 반환한다. 원문이 지시하지 않은 변경은 피한다. 누락/충돌이 있으면 계약에 맞는 수정된 v2 JSON 전체 또는 unsupported를 반환한다.";
                 instruction = JsonConvert.SerializeObject(new { request = JObject.Parse(input), candidate = JObject.Parse(plan.Json),

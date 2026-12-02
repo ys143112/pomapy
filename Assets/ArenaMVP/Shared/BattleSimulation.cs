@@ -103,6 +103,8 @@ namespace Pomapy
             var enemyOffset = new Vector2(enemy.x, enemy.z) - previousPosition;
             var previousEnemyOffset = enemyOffset - new Vector2(enemy.stepX, enemy.stepZ);
             int tick = State.combatTick;
+            bool incomingBolt = SkillBuilds.Projectile(enemy.skill) && enemy.lastSkillTick >= 0 && enemy.job.endFlight < 0;
+            bool projectileOnCourse = incomingBolt && ProjectileOnCourse(enemy, position);
             bool Recent(int eventTick) => eventTick >= 0 && eventTick <= tick && tick - eventTick <= HitWindow;
             var observation = new Strategy.Observation {
                 position = position, enemyPosition = new Vector2(enemy.x, enemy.z), previousEnemyStep = new Vector2(enemy.stepX, enemy.stepZ),
@@ -119,8 +121,9 @@ namespace Pomapy
                 inSkillRange = SkillBuilds.InRange(s.skill, distance),
                 inEnemyFire = InsideZone(enemy, s, SkillBuild.FireField),
                 enemyInOwnFire = InsideZone(s, enemy, SkillBuild.FireField),
-                incomingBolt = SkillBuilds.Projectile(enemy.skill) && enemy.lastSkillTick >= 0 && enemy.job.endFlight < 0,
-                projectileOnCourse = ProjectileOnCourse(enemy, position),
+                incomingBolt = incomingBolt, projectileOnCourse = projectileOnCourse,
+                incomingFrost = enemy.skill == SkillBuild.Frost && incomingBolt,
+                frostOnCourse = enemy.skill == SkillBuild.Frost && projectileOnCourse,
                 inOwnGrove = InsideZone(s, s, SkillBuild.Grove), ownGroveActive = ZoneActive(s, SkillBuild.Grove),
                 counterReady = s.job.counterUntil > tick, enemyGuarding = InsideGuard(enemy),
                 enemyClosing = enemy.closing, enemyRetreating = enemyOffset.magnitude > previousEnemyOffset.magnitude + .001f,
