@@ -34,6 +34,7 @@ namespace Pomapy
 global과 각 단계의 next는 {""all"":[조건,...],""to"":""단계 이름""} 전환 배열(0~8개). 조건은 [sensor,비교,값]. all은 AND, 최대 6조건. 전환에는 빈 all 금지.
 skill과 skillEffect는 장착한 빌드다. actions에 UseSkill이 있으면 액티브 스킬이며, 이때만 최상위에 skillPolicy를 반드시 쓴다. Auto: 스킬 사용 조건을 정하지 않았으면 선택한다. 기본 공격·이동·후퇴 규칙을 그대로 쓰고 UseSkill 규칙은 추가하지 마라. 실행기가 재사용 준비와 사거리·위협·회복 필요를 매 틱 확인하여 자동 시전한다. Explicit: 시전 타이밍·순서·횟수·조준·조건을 정했으면 선택하고 UseSkill을 해당 조건의 규칙에 넣는다. 어느 단계에서만 스킬을 금지하면 Explicit로 허용된 구간에만 UseSkill을 넣는다. Disabled: '스킬 사용 금지', '기본 공격만', '아무것도 하지 마'처럼 액티브 스킬을 배제했다면 선택한다. Disabled에는 UseSkill을 넣을 수 없다. '도망가'만 있으면 Auto와 Retreat다. '멈추지 말고 도망가'처럼 시전을 하느라 멈추는 것도 금지했으면 이를 보존한다. 방패 반격에는 counterReady를 쓴다. UseSkill이 없는 패시브 빌드는 기존 발동 규칙을 따른다. 화염 강타를 지시하면 사거리 밖에서 접근하고 안에서 AimedStrike를 시도한다. 파도 반격은 피격 후 skillReady, 번개 기동은 이동 충전 후 skillReady일 때 공격하도록 조합할 수 있다. skillReady는 공격 사거리나 공격 쿨다운을 보장하지 않는다. 장착하지 않은 속성이나 효과는 사용할 수 없다.
 전투 1틱마다 현재 단계에서 global 우선, 아니면 next를 위에서 아래로 검사해 최대 한 번 전환하고 도착 단계의 행동을 바로 선택한다. global이 이미 현재 단계를 가리키면 유지. next 자기 전환은 재시작.
+액티브 스킬의 정책은 규칙을 쓰기 전에 결정한다. '스킬 써', '스킬을 쓸 수 있으면 써', '쿨타임마다 스킬'은 별도 수치·시전 순서·조준이 없으면 모두 Auto다. 이런 문장에 UseSkill 행이나 skillReady 조건을 추가하지 않는다. 'HP가 30% 미만일 때만', '한 번 던진 뒤 후퇴', '상대 예상 진로로 조준'처럼 자동 사용과 다른 조건이 있으면 Explicit로 그 차이를 규칙에 넣는다.
 hitsDealt(내가 맞힘), hitsTaken(내가 맞음), stageSeconds는 단계 진입 시 0. 적중/피격은 공격 시도가 아니라 확정된 타격 후 다음 틱부터 보인다. combatSeconds는 경기 시작 기준. 편집 중 시계 정지.
 관측값과 타입은 sensors를 따른다. 숫자 비교는 < <= > >= == !=, 불리언은 == !=. HP %를 0~1로. N번 뒤에는 해당 횟수 >= N. 적중 기준과 피격 기준을 뒤집지 마라.
 각 단계 rules는 1~12개. 처음 일치한 행동, 끝 행만 all:[] 필수. do는 행동 ID 또는 아래 이동·조준·거리 설정 객체다. 객체 필드명은 예시의 대소문자를 지킨다. 예: ""3미터 간격을 유지해""는 rules:[{""all"":[],""do"":{""min"":2.9,""max"":3.1}}]. 원하는 범위 안이면 대기한다.
@@ -73,6 +74,58 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
         static bool IsSpearDodgeAndReturn(string sentence) => Regex.IsMatch(sentence?.Trim() ?? "",
             @"\A(?:서리창|창)(?:을)?\s*(?:피한\s*(?:뒤|후)|피하고)\s*[,，]?\s*(?:방금\s*있던|원래(?:\s*있던)?|회피\s*직전)\s*(?:자리|위치)로\s*(?:돌아와|돌아가|복귀해)(?:\s*줘)?[.!?。！]*\z");
 
+        static JObject OutputObject(JObject properties, params string[] required) => new JObject {
+            ["type"] = "object", ["properties"] = properties, ["required"] = new JArray(required),
+            ["additionalProperties"] = false
+        };
+
+        static JObject ResponseSchema(bool activeSkill, bool reviewing)
+        {
+            // Constrain the response envelope and stage shape. The game validator owns the rules
+            // inside each array, including sensor-specific types and build-specific action IDs.
+            var stage = OutputObject(new JObject {
+                ["name"] = new JObject { ["type"] = "string" },
+                ["next"] = new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "object" } },
+                ["rules"] = new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "object" } },
+                ["remember"] = new JObject { ["type"] = new JArray("boolean", "string") }
+            }, "name", "next", "rules");
+            var fields = new JObject {
+                ["version"] = new JObject { ["type"] = "integer", ["enum"] = new JArray(2) },
+                ["global"] = new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "object" } },
+                ["stages"] = new JObject { ["type"] = "array", ["items"] = stage }
+            };
+            if (activeSkill)
+                fields["skillPolicy"] = new JObject { ["type"] = "string", ["enum"] = new JArray("Auto", "Explicit", "Disabled") };
+
+            var responses = new JArray(OutputObject(fields, fields.Properties().Select(field => field.Name).ToArray()),
+                OutputObject(new JObject { ["unsupported"] = new JObject { ["type"] = "string" } }, "unsupported"));
+            if (reviewing)
+                responses.Add(OutputObject(new JObject { ["verified"] = new JObject { ["type"] = "boolean" } }, "verified"));
+            return new JObject { ["anyOf"] = responses };
+        }
+
+        static void NormalizeBooleanGuards(JArray rows)
+        {
+            if (rows == null) return;
+            foreach (var row in rows.OfType<JObject>())
+            {
+                if (row["all"] is not JArray conditions) continue;
+                foreach (var guard in conditions.OfType<JArray>())
+                {
+                    if (guard.Count != 3 || guard[0].Type != JTokenType.String || guard[1].Type != JTokenType.String ||
+                        !Strategy.IsBooleanSensor((string)guard[0]) || (string)guard[1] is not ("==" or "!=")) continue;
+                    if (guard[2].Type == JTokenType.String)
+                    {
+                        string value = (string)guard[2];
+                        if (string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)) guard[2] = true;
+                        else if (string.Equals(value, "false", StringComparison.OrdinalIgnoreCase)) guard[2] = false;
+                    }
+                    else if (guard[2].Type == JTokenType.Integer && guard[2].ToString() is ("0" or "1"))
+                        guard[2] = guard[2].ToString() == "1";
+                }
+            }
+        }
+
         // cancelled: checked every frame; once true the in-flight call is aborted and finish is never called.
         // model: the LLM port; tests pass a fake, the server uses Gemini.
         public static IEnumerator Interpret(string sentence, FighterBuild build, Action<string,string> finish, Func<bool> cancelled = null)
@@ -83,11 +136,12 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
             cancelled ??= () => false;
             if (cancelled()) yield break;
             var actions = Strategy.AvailableActions(build);
+            bool activeSkill = SkillBuilds.Active(build.skill);
             bool canDodgeAndReturn = actions.ContainsKey("EvadeProjectile") && actions.ContainsKey("GoTo");
             if (canDodgeAndReturn && IsSpearDodgeAndReturn(sentence))
             {
                 var dodgePlan = JObject.Parse(DodgeAndReturnPlan);
-                if (SkillBuilds.Active(build.skill)) dodgePlan["skillPolicy"] = "Auto";
+                if (activeSkill) dodgePlan["skillPolicy"] = "Auto";
                 finish(Strategy.Parse(dodgePlan.ToString(Formatting.None), build).Json, null);
                 yield break;
             }
@@ -111,10 +165,13 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
             string system = Contract;
             string reviewedCandidate = null;
             bool repaired = false;
+            var draftSchema = ResponseSchema(activeSkill, false);
+            var reviewSchema = ResponseSchema(activeSkill, true);
             while (true)
             {
                 string draft = null, failure = null;
-                yield return model.Generate(system,instruction,deadline,cancelled,(j,e) => { draft=j; failure=e; });
+                yield return model.Generate(system,instruction,deadline,cancelled,(j,e) => { draft=j; failure=e; },
+                    reviewedCandidate == null ? draftSchema : reviewSchema);
                 if (cancelled()) yield break;
                 if (failure != null) { finish(null,failure); yield break; }
                 string validationError = null;
@@ -125,15 +182,24 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
                 {
                     if (string.IsNullOrWhiteSpace(draft)) throw new FormatException("작전 JSON이 비어 있습니다.");
                     if (draft.Length > 16384) throw new FormatException("작전 JSON이 너무 큽니다.");
-                    var obj = JObject.Parse(draft);
+                    var obj = Strategy.ReadRuleJson(draft);
                     verified = reviewedCandidate != null && obj.Count == 1 &&
                         obj["verified"]?.Type == JTokenType.Boolean && (bool)obj["verified"];
-                    if (!verified && obj["unsupported"]?.Type != JTokenType.String)
+                    if (!verified && !(obj.Count == 1 && obj["unsupported"]?.Type == JTokenType.String))
                     {
-                        plan = Strategy.Parse(draft,build);
-                        if (!plan.HasStages) throw new FormatException("새 전략에는 버전 2의 단계가 필요합니다.");
-                        if (SkillBuilds.Active(build.skill) && obj["skillPolicy"] == null)
+                        if (obj["unsupported"] != null || obj["verified"] != null)
+                            throw new FormatException("검토·지원 불가 응답에는 작전 규칙을 함께 넣을 수 없습니다.");
+                        if (activeSkill && obj["skillPolicy"] == null)
                             throw new FormatException("액티브 스킬의 사용 방식(skillPolicy)을 지정하세요.");
+                        NormalizeBooleanGuards(obj["global"] as JArray);
+                        if (obj["stages"] is JArray stages)
+                            foreach (var stage in stages.OfType<JObject>())
+                            {
+                                NormalizeBooleanGuards(stage["next"] as JArray);
+                                NormalizeBooleanGuards(stage["rules"] as JArray);
+                            }
+                        plan = Strategy.Parse(obj.ToString(Formatting.None),build);
+                        if (!plan.HasStages) throw new FormatException("새 전략에는 버전 2의 단계가 필요합니다.");
                     }
                 }
                 catch (Exception ex) when (ex is JsonException || ex is FormatException || ex is OverflowException)
@@ -155,13 +221,13 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
                     system = Contract;
                     instruction = JsonConvert.SerializeObject(new {
                         request = JObject.Parse(input), invalidDraft = draft?.Substring(0,Math.Min(16384,draft.Length)),
-                        validatorError = validationError, task = "원문의 모든 지시를 유지하고 오류를 고친 JSON 하나를 반환."
+                        validatorError = validationError, task = "원문의 모든 지시를 유지하고 오류를 고친 JSON 하나를 반환. Auto와 UseSkill의 충돌은 원문을 보고 해결한다. 일반 자동 시전이면 Auto를 유지하고 직접 시전 행을 빼며, 별도의 시전 조건·횟수·조준을 요청했으면 Explicit와 그에 해당하는 UseSkill 행을 쓴다."
                     });
                     continue;
                 }
                 if (verified || plan == null || reviewedCandidate != null)
                 {
-                    finish(verified ? reviewedCandidate : draft,null);
+                    finish(verified ? reviewedCandidate : plan?.Json ?? draft,null);
                     yield break;
                 }
                 reviewedCandidate = plan.Json;

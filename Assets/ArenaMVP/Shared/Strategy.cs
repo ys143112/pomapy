@@ -121,7 +121,7 @@ namespace Pomapy
                 "규칙 JSON의 필드가 계약과 다릅니다.");
         }
 
-        public static Strategy Parse(string json, FighterBuild build)
+        public static JObject ReadRuleJson(string json)
         {
             Require(!string.IsNullOrWhiteSpace(json) && json.Length <= 16384, "규칙 JSON의 크기를 확인하세요.");
             // JSON.NET also accepts JavaScript literals. Restrict its input to JSON tokens.
@@ -131,7 +131,15 @@ namespace Pomapy
             int consumed = 0;
             foreach (Match m in Regex.Matches(json, token)) consumed += m.Length;
             Require(consumed == json.Length && !Regex.IsMatch(Regex.Replace(json, str, "\"\""), @",\s*[\]}]"), "올바른 JSON이 아닙니다.");
-            var root = JObject.Parse(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
+            using var reader = new JsonTextReader(new System.IO.StringReader(json)) { DateParseHandling = DateParseHandling.None };
+            var root = JObject.Load(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
+            Require(!reader.Read(), "규칙 JSON에는 객체 하나만 들어 있어야 합니다.");
+            return root;
+        }
+
+        public static Strategy Parse(string json, FighterBuild build)
+        {
+            var root = ReadRuleJson(json);
             if (root["unsupported"]?.Type == JTokenType.String)
                 throw new FormatException((string)root["unsupported"]);
             if (root["version"]?.Type == JTokenType.Integer && (long)root["version"] == 2) return ParsePlan(root, build);

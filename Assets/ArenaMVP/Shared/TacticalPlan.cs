@@ -140,6 +140,8 @@ namespace Pomapy
             ["enemyGuarding"] = new Sensor("상대 방패의 피해 감소 효과가 켜져 있음", null, 1, (o,m) => o.enemyGuarding ? 1 : 0),
             ["enemyWindingUp"] = new Sensor("상대가 예고 공격 준비 중", null, 1, (o,m) => o.enemyWindingUp ? 1 : 0)
         };
+        public static bool IsBooleanSensor(string id) => sensors.TryGetValue(id, out var sensor) && sensor.Boolean;
+
         public static Dictionary<string,string> AvailableSensors(FighterBuild build = null) =>
             sensors.ToDictionary(p => p.Key, p => {
                 var sensor = p.Value;
