@@ -165,8 +165,8 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
             string system = Contract;
             string reviewedCandidate = null;
             bool repaired = false;
-            var draftSchema = ResponseSchema(activeSkill, false);
-            var reviewSchema = ResponseSchema(activeSkill, true);
+            string draftSchema = ResponseSchema(activeSkill, false).ToString(Formatting.None);
+            string reviewSchema = ResponseSchema(activeSkill, true).ToString(Formatting.None);
             while (true)
             {
                 string draft = null, failure = null;

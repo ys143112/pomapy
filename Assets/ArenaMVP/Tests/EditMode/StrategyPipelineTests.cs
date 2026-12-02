@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using Pomapy;
 
@@ -17,7 +16,7 @@ public class StrategyPipelineTests
         public readonly List<string> systems = new List<string>();
         public FakeModel(params (string, string)[] r) { replies = new Queue<(string, string)>(r); }
         public IEnumerator Generate(string system, string input, float deadline, Func<bool> cancelled, Action<string,string> finish,
-            JObject responseSchema = null)
+            string responseSchema = null)
         {
             systems.Add(system);
             yield return null;

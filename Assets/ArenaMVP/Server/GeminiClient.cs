@@ -14,7 +14,7 @@ namespace Pomapy
     public interface IModelClient
     {
         IEnumerator Generate(string system, string input, float deadline, Func<bool> cancelled, Action<string,string> finish,
-            JObject responseSchema = null);
+            string responseSchema = null);
     }
 
     // Gemini adapter: API key from ServerSettings (settings file or environment), 429/5xx retries, abort on cancel.
@@ -38,7 +38,7 @@ namespace Pomapy
             : $"모델 호출 실패 (HTTP {code}). 서버 설정을 확인한 뒤 다시 해석하세요.";
 
         public IEnumerator Generate(string system, string input, float deadline, Func<bool> cancelled, Action<string,string> finish,
-            JObject responseSchema = null)
+            string responseSchema = null)
         {
             var key = ServerSettings.Get("GEMINI_API_KEY");
             if (key == null)
@@ -51,7 +51,7 @@ namespace Pomapy
                 yield break;
             }
             var generationConfig = new JObject { ["responseMimeType"] = "application/json", ["temperature"] = 0 };
-            if (responseSchema != null) generationConfig["responseJsonSchema"] = responseSchema;
+            if (responseSchema != null) generationConfig["responseJsonSchema"] = JObject.Parse(responseSchema);
             var body = new {
                 systemInstruction = new { parts = new[] { new { text = system } } },
                 contents = new[] { new { role = "user", parts = new[] { new { text = input } } } },
