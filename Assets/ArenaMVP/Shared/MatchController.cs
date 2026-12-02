@@ -54,6 +54,7 @@ namespace Pomapy
                 draft[p] = active[p] = null;
             }
             battle.Reset();
+            ResetChat();
             if (animals != null) State.phase = Phase.AnimalSelection;
             Record("MatchStarted", -1, new { State.phase, builds = Builds });
         }

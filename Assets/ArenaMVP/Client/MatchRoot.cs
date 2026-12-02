@@ -21,10 +21,12 @@ namespace Pomapy
         TcpSeatListener listener;
         MatchState ServerState => server?.State;
         EventLog ServerEvents => server?.Events;
+        ChatLog ServerChat => server?.Chat;
         int ServerConnected => server?.Connected ?? 0;
 #else
         MatchState ServerState => null;
         EventLog ServerEvents => null;
+        ChatLog ServerChat => null;
         int ServerConnected => 0;
 #endif
         ClientRoot client;
@@ -32,6 +34,8 @@ namespace Pomapy
         public MatchState State => ServerState ?? client?.State;
         // Battle events (hit, miss, skill...) in arrival order, for effects that should fire on the moment.
         public EventLog Events => ServerEvents ?? client?.Events;
+        // This match's chat, oldest first. Send with Send(player, "chat", text: message).
+        public ChatLog Chat => ServerChat ?? client?.Chat;
         public int Connected => client != null ? client.Connected : ServerConnected;
         public int MySeat => client?.MySeat ?? -1;
         public string Status => client?.Status ?? "";

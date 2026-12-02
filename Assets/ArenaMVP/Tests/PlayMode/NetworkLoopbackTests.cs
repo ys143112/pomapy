@@ -71,6 +71,16 @@ public class NetworkLoopbackTests
             Assert.AreEqual("", Seat(0).State.seats[1].active, "전투 중에도 상대 작전은 비공개");
             Assert.AreEqual(Seat(0).State.seats[1].hp, Seat(1).State.seats[1].hp, "두 화면의 체력은 같아야 함");
             yield return Until(() => Array.TrueForAll(clients, c => System.Linq.Enumerable.Any(c.Events.Since(0), e => e.kind == "Hit")), "적중 이벤트 수신");
+
+            // Chat in the middle of the fight: both screens get the same lines in the same order.
+            Seat(0).Send(Cmd(Seat(0), "chat", "잘 피하네"));
+            Seat(1).Send(Cmd(Seat(1), "chat", "아직 멀었어"));
+            yield return Until(() => Array.TrueForAll(clients, c => c.Chat.Lines.Count == 2), "채팅 수신");
+            for (int i = 0; i < 2; i++)
+                Assert.AreEqual((clients[0].Chat.Lines[i].seq, clients[0].Chat.Lines[i].player, clients[0].Chat.Lines[i].text),
+                    (clients[1].Chat.Lines[i].seq, clients[1].Chat.Lines[i].player, clients[1].Chat.Lines[i].text), "두 화면의 대화는 같아야 함");
+            if (Seat(0).State.phase != Phase.Finished)
+                Assert.AreEqual("", Seat(0).State.seats[1].active, "채팅 뒤에도 경기 중 상대 작전은 비공개");
         }
         finally
         {
