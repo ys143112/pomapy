@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json;
@@ -74,25 +75,68 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
         static bool IsSpearDodgeAndReturn(string sentence) => Regex.IsMatch(sentence?.Trim() ?? "",
             @"\A(?:서리창|창)(?:을)?\s*(?:피한\s*(?:뒤|후)|피하고)\s*[,，]?\s*(?:방금\s*있던|원래(?:\s*있던)?|회피\s*직전)\s*(?:자리|위치)로\s*(?:돌아와|돌아가|복귀해)(?:\s*줘)?[.!?。！]*\z");
 
+        // Only consume complete, unqualified orders. Conditions, counts and directions stay in the model path.
+        static readonly Regex SimpleOrder = new Regex(
+            @"\A(?<move>따라가|쫓아가|붙어|도망가|물러나|후퇴하)\s*면서\s*(?<order>싸움|싸워|때려|공격(?:해)?|스킬\s*(?:을\s*)?사용(?:해)?|스킬\s*(?:을\s*)?써)(?:\s*줘)?[.!?。！]*\z");
+
+        static Strategy SimpleOrderPlan(string sentence, FighterBuild build, bool activeSkill,
+            Dictionary<string,string> actions)
+        {
+            var match = SimpleOrder.Match(sentence?.Trim() ?? "");
+            if (!match.Success) return null;
+            bool useSkill = match.Groups["order"].Value.StartsWith("스킬", StringComparison.Ordinal);
+            string move = match.Groups["move"].Value switch {
+                "따라가" or "쫓아가" or "붙어" => "Approach",
+                _ => "Retreat"
+            };
+            // Retreat plus melee can mean taking turns attacking and withdrawing; keep that interpretation open.
+            if (move == "Retreat" && !useSkill) return null;
+            if (!actions.ContainsKey(move) || (useSkill ? !activeSkill : !actions.ContainsKey("BasicAttack"))) return null;
+
+            var rule = new JObject { ["all"] = new JArray(), ["do"] = move };
+            if (!useSkill) rule["strike"] = true;
+            var plan = new JObject {
+                ["version"] = 2, ["global"] = new JArray(),
+                ["stages"] = new JArray(new JObject {
+                    ["name"] = move == "Approach" ? "추격" : "후퇴", ["next"] = new JArray(), ["rules"] = new JArray(rule)
+                })
+            };
+            if (activeSkill) plan["skillPolicy"] = "Auto";
+            return Strategy.Parse(plan.ToString(Formatting.None), build);
+        }
+
         static JObject OutputObject(JObject properties, params string[] required) => new JObject {
             ["type"] = "object", ["properties"] = properties, ["required"] = new JArray(required),
             ["additionalProperties"] = false
         };
 
+        static JObject OutputArray(JObject items, int minimum = 0) => new JObject {
+            ["type"] = "array", ["items"] = items, ["minItems"] = minimum
+        };
+
         static JObject ResponseSchema(bool activeSkill, bool reviewing)
         {
-            // Constrain the response envelope and stage shape. The game validator owns the rules
-            // inside each array, including sensor-specific types and build-specific action IDs.
+            // Constrain stage, rule and transition shape. The game validator owns action parameters and sensor semantics.
+            var condition = new JObject { ["type"] = "array" };
+            var edge = OutputObject(new JObject {
+                ["all"] = OutputArray(condition, 1),
+                ["to"] = new JObject { ["type"] = "string" }
+            }, "all", "to");
+            var rule = OutputObject(new JObject {
+                ["all"] = OutputArray(condition),
+                ["do"] = new JObject { ["type"] = new JArray("string", "object") },
+                ["strike"] = new JObject { ["type"] = "boolean" }
+            }, "all", "do");
             var stage = OutputObject(new JObject {
                 ["name"] = new JObject { ["type"] = "string" },
-                ["next"] = new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "object" } },
-                ["rules"] = new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "object" } },
+                ["next"] = OutputArray(edge),
+                ["rules"] = OutputArray(rule, 1),
                 ["remember"] = new JObject { ["type"] = new JArray("boolean", "string") }
             }, "name", "next", "rules");
             var fields = new JObject {
                 ["version"] = new JObject { ["type"] = "integer", ["enum"] = new JArray(2) },
-                ["global"] = new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "object" } },
-                ["stages"] = new JObject { ["type"] = "array", ["items"] = stage }
+                ["global"] = OutputArray(edge),
+                ["stages"] = OutputArray(stage, 1)
             };
             if (activeSkill)
                 fields["skillPolicy"] = new JObject { ["type"] = "string", ["enum"] = new JArray("Auto", "Explicit", "Disabled") };
@@ -137,6 +181,12 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
             if (cancelled()) yield break;
             var actions = Strategy.AvailableActions(build);
             bool activeSkill = SkillBuilds.Active(build.skill);
+            var simple = SimpleOrderPlan(sentence, build, activeSkill, actions);
+            if (simple != null)
+            {
+                finish(simple.Json, null);
+                yield break;
+            }
             bool canDodgeAndReturn = actions.ContainsKey("EvadeProjectile") && actions.ContainsKey("GoTo");
             if (canDodgeAndReturn && IsSpearDodgeAndReturn(sentence))
             {

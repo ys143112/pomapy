@@ -544,7 +544,8 @@ namespace Pomapy
             for (int i = 0; i < rows.Count; i++)
             {
                 var rules = rows[i]["rules"] as JArray;
-                Require(rules != null && rules.Count >= 1 && rules.Count <= 12, "단계 행동은 1~12개입니다.");
+                Require(rules != null && rules.Count >= 1 && rules.Count <= 12,
+                    $"{i + 1}번째 단계의 행동 목록(stages[{i}].rules)은 1~12개여야 합니다.");
                 var stage = plan.stages[i] = new Stage { name = names[i], rememberSlot = RememberSlot(rows[i]["remember"]),
                     edges = ParseEdges(rows[i]["next"],names,build), rules = new PlanRule[rules.Count] };
                 string heading = (i == 0 ? "시작 · " : "단계 · ") + stage.name;

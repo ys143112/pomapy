@@ -117,8 +117,9 @@ namespace Pomapy
 
         static void Fields(JToken token, params string[] names)
         {
-            Require(token is JObject o && o.Count == names.Length && names.All(k => o[k] != null),
-                "규칙 JSON의 필드가 계약과 다릅니다.");
+            if (token is JObject obj && obj.Count == names.Length && names.All(key => obj[key] != null)) return;
+            string path = string.IsNullOrEmpty(token?.Path) ? "$" : token.Path;
+            throw new FormatException($"규칙 JSON의 필드가 계약과 다릅니다. 위치 {path}, 필요한 필드 {string.Join(", ", names)}.");
         }
 
         public static JObject ReadRuleJson(string json)
