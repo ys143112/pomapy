@@ -8,6 +8,7 @@ using Pomapy;
 public class StrategyPipelineTests
 {
     const string Press = "{\"version\":2,\"global\":[],\"stages\":[{\"name\":\"교전\",\"next\":[],\"rules\":[{\"all\":[],\"do\":\"Approach\",\"strike\":true}]}]}";
+    const string PressIntent = "{\"stages\":[{\"name\":\"교전\",\"otherwise\":{\"move\":\"Approach\",\"meleeWhenReady\":true}}]}";
     const string Verified = "{\"verified\":true}";
 
     sealed class FakeModel : IModelClient
@@ -48,7 +49,7 @@ public class StrategyPipelineTests
 
     [Test] public void ValidDraftThenVerifiedReturnsDraft()
     {
-        var model = new FakeModel((Press, null), (Verified, null));
+        var model = new FakeModel((PressIntent, null), (Verified, null));
         var r = Interpret(model);
         Assert.IsNull(r.error);
         Assert.AreEqual(Strategy.Parse(Press, new FighterBuild()).Json, r.json);
@@ -58,7 +59,7 @@ public class StrategyPipelineTests
 
     [Test] public void InvalidDraftIsRepairedOnce()
     {
-        var model = new FakeModel(("{\"version\":2,\"stages\":[]}", null), (Press, null), (Verified, null));
+        var model = new FakeModel(("{\"stages\":[]}", null), (PressIntent, null), (Verified, null));
         var r = Interpret(model);
         Assert.IsNull(r.error);
         Assert.AreEqual(3, model.systems.Count);
@@ -88,7 +89,7 @@ public class StrategyPipelineTests
 
     [Test] public void CancelledInterpretNeverCallsBack()
     {
-        var r = Interpret(new FakeModel((Press, null)), () => true);
+        var r = Interpret(new FakeModel((PressIntent, null)), () => true);
         Assert.AreEqual(0, r.calls);
     }
 }
