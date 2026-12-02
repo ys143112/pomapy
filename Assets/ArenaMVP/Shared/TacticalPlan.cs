@@ -208,7 +208,11 @@ namespace Pomapy
                 bool skill = move == Move.UseSkill;
                 string action = skill ? SkillBuilds.ActionLabel(build.skill) : Description;
                 if (!configuredAttack) return action;
-                if (skill) action += " · " + TargetLabel;
+                if (skill)
+                {
+                    action += " · " + TargetLabel;
+                    if (SkillBuilds.CastWindupTicks(build.skill) > 0) action += " · 시전 중 제자리에 멈춤";
+                }
 
                 string cooldown = ClosesToRange(onCooldown)
                     ? (skill ? $"{Label(onCooldown)} (근접 {build.range:0.##}m까지)" : "대기 (이미 기본 공격 사거리 안)")

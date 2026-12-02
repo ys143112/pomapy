@@ -82,7 +82,7 @@ public class GeminiModelComparison
         IEnumerator job = null;
         var client = new GeminiStrategyClient(model);
         using var server = new ServerRoot(new[] { animal, animal }, log,
-            (text, fighter, done, cancelled) => StrategyCompiler.Interpret(text, fighter, done, cancelled, client),
+            (text, fighter, done, cancelled) => StrategyCompiler.Interpret(text, fighter, done, cancelled, client, useLocalOrders: false),
             pending => { Assert.IsNull(job, "동시에 해석 요청을 실행할 수 없습니다."); job = pending; }, local: true);
         void Send(int player, string kind, string text, int revision = 0) =>
             server.Handle(new Command { matchId = server.State.matchId, phaseId = server.State.phaseId,

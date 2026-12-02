@@ -54,8 +54,8 @@ namespace Pomapy
                 Label(card,"Examples",17,64,562,25,15,Mist,"예시 작전");
                 panel.examples = new Button[3];
                 panel.examples[0] = ExampleButton(card,panel,0,"빌드 활용",Symbol.Spark,SkillBuilds.Example(f.skill));
-                panel.examples[1] = ExampleButton(card,panel,1,"거리 유지",Symbol.Move,"상대가 가까이 오면 물러나고, 3m 거리를 유지해");
-                panel.examples[2] = ExampleButton(card,panel,2,"매복 반격",Symbol.Guard,"제자리를 지키다가 상대가 기본 공격 사거리에 들어오면 때려");
+                panel.examples[1] = ExampleButton(card,panel,1,"거리 유지",Symbol.Move,Strategy.DistanceExample);
+                panel.examples[2] = ExampleButton(card,panel,2,"매복 반격",Symbol.Guard,Strategy.AmbushExample);
                 Label(card,"Input label",17,132,354,27,16,Paper,"내 작전",true);
                 if (!initial)
                     panel.keep = ActionButton(card,"기존 전략 사용","기존 작전 복원",385,129,193,31,Symbol.Replay,() => {

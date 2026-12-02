@@ -144,7 +144,7 @@ public class LiveTactics
         bool cancel = false, called = false, ended = false;
         IEnumerator Run()
         {
-            yield return StrategyCompiler.Interpret("붙어서 공격해", new FighterBuild(), (j,e) => called = true, () => cancel);
+            yield return StrategyCompiler.Interpret("가만히 있어", new FighterBuild(), (j,e) => called = true, () => cancel);
             ended = true;
         }
         var runner = new UnityEngine.GameObject("runner").AddComponent<Runner>();

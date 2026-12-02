@@ -144,7 +144,7 @@ namespace Pomapy
             return true;
         }
 
-        // Each accepted interpret costs up to three model calls; the client cannot be trusted to throttle itself.
+        // Limit player submissions even when local interpretation avoids a model call.
         // shortcut: a fixed count per phase, so a model outage can exhaust it before any draft validates; add a wall-clock cooldown if that shows up in playtests.
         public const int InterpretsPerPhase = 5;
         static bool InterpretAllowed(Seat s) => s.interprets < InterpretsPerPhase;

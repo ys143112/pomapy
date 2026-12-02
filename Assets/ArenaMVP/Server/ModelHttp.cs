@@ -2,6 +2,9 @@ using System;
 using System.Collections;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -23,14 +26,55 @@ namespace Pomapy
     public static class ModelHttp
     {
         const int AttemptsPerCall = 3;
-        public static float RetryDelay(long code, string retryAfter, int attempt)
+        public static float RetryDelay(long code, string retryAfter, int attempt, string retryInfo = null)
         {
             if (code != 0 && code != 429 && (code < 500 || code >= 600)) return -1;
             if (float.TryParse(retryAfter, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) &&
                 seconds >= 0 && !float.IsInfinity(seconds)) return seconds;
             if (DateTimeOffset.TryParseExact(retryAfter, "r", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var when))
                 return (float)Math.Max(0, (when - DateTimeOffset.UtcNow).TotalSeconds);
+            if (code == 429)
+            {
+                if (retryInfo?.EndsWith("s", StringComparison.Ordinal) == true &&
+                    float.TryParse(retryInfo.Substring(0, retryInfo.Length - 1), NumberStyles.AllowDecimalPoint,
+                        CultureInfo.InvariantCulture, out var hinted) && hinted > 0 && !float.IsInfinity(hinted))
+                    return hinted;
+                return -1;
+            }
             return 1 << attempt;
+        }
+
+        static (string retryInfo, string quotaId) ReadThrottle(string body)
+        {
+            string retryInfo = null, quotaId = null;
+            try
+            {
+                if (JObject.Parse(body)["error"] is JObject error && error["details"] is JArray details)
+                    foreach (var item in details)
+                    {
+                        if (item is not JObject entry) continue;
+                        if (entry["@type"]?.Type != JTokenType.String) continue;
+                        switch ((string)entry["@type"])
+                        {
+                            case "type.googleapis.com/google.rpc.RetryInfo":
+                                if (entry["retryDelay"]?.Type == JTokenType.String) retryInfo = (string)entry["retryDelay"];
+                                break;
+                            case "type.googleapis.com/google.rpc.QuotaFailure":
+                                if (entry["violations"] is JArray violations)
+                                    foreach (var violation in violations)
+                                        if (violation is JObject detail && detail["quotaId"]?.Type == JTokenType.String &&
+                                            Regex.IsMatch((string)detail["quotaId"], @"\A[A-Za-z0-9_.-]{1,160}\z"))
+                                        {
+                                            string id = (string)detail["quotaId"];
+                                            if (quotaId == null || id.Contains("PerDay", StringComparison.OrdinalIgnoreCase))
+                                                quotaId = id;
+                                        }
+                                break;
+                        }
+                    }
+            }
+            catch (JsonException) { }
+            return (retryInfo, quotaId);
         }
 
         internal static IEnumerator Post(string endpoint, string authHeader, string credential, string json,
@@ -60,8 +104,15 @@ namespace Pomapy
                         yield break;
                     }
                     long code = request.responseCode;
+                    var throttle = code == 429 ? ReadThrottle(request.downloadHandler.text ?? "") : default;
                     wait = attempt + 1 < AttemptsPerCall
-                        ? RetryDelay(code, request.GetResponseHeader("Retry-After"), attempt) : -1;
+                        ? RetryDelay(code, request.GetResponseHeader("Retry-After"), attempt, throttle.retryInfo) : -1;
+                    if (code == 429)
+                    {
+                        if (throttle.quotaId?.Contains("PerDay", StringComparison.OrdinalIgnoreCase) == true ||
+                            attempt > 0 || wait == 0) wait = -1;
+                        Debug.LogWarning($"모델 HTTP 429 · quotaId={throttle.quotaId ?? "unknown"}");
+                    }
                     if (wait < 0 || Time.realtimeSinceStartup + wait + 1 > deadline)
                     {
                         string error = code switch {

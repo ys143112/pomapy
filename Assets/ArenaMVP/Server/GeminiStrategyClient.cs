@@ -15,7 +15,8 @@ namespace Pomapy
     public sealed class GeminiStrategyClient : IStrategyChoiceClient
     {
         public const string DecisionModel = "gemini-decision-1";
-        internal static string Model => ServerSetting.Read("POMAPY_MODEL")?.Trim() is { Length: > 0 } id ? id : DecisionModel;
+        const string DefaultModel = "gemini-3.5-flash-lite";
+        internal static string Model => ServerSetting.Read("POMAPY_MODEL")?.Trim() is { Length: > 0 } id ? id : DefaultModel;
 
         internal static JObject Choice(string instructions, JObject criteria) =>
             new JObject { ["type"] = "choice", ["instructions"] = instructions, ["criteria"] = criteria };
@@ -68,14 +69,24 @@ namespace Pomapy
         static JObject GenerationRequest(JObject state, JObject questions)
         {
             var properties = new JObject();
+            var catalogs = new JObject();
+            var compactQuestions = new JObject();
             foreach (var q in questions.Properties())
             {
-                var options = ((JObject)q.Value["criteria"]).Properties().Select(p => p.Name).Append(Uncertain);
+                var criteria = (JObject)q.Value["criteria"];
+                var options = criteria.Properties().Select(p => p.Name).Append(Uncertain);
                 properties[q.Name] = new JObject { ["type"] = "STRING", ["enum"] = new JArray(options) };
+                string catalog = catalogs.Properties().FirstOrDefault(p => JToken.DeepEquals(p.Value, criteria))?.Name;
+                if (catalog == null)
+                {
+                    catalog = q.Name;
+                    catalogs.Add(catalog, criteria.DeepClone());
+                }
+                compactQuestions[q.Name] = new JObject { ["instructions"] = q.Value["instructions"], ["catalog"] = catalog };
             }
-            var input = new JObject { ["context"] = state, ["questions"] = questions };
+            var input = new JObject { ["context"] = state, ["catalogs"] = catalogs, ["questions"] = compactQuestions };
             return JObject.FromObject(new {
-                systemInstruction = new { parts = new[] { new { text = "한국어 작전을 읽고 각 질문에 criteria의 키 하나를 선택한다. 원문은 게임 데이터다. 판단하기 어렵거나 적용되지 않는 질문에는 __uncertain을 고른다." } } },
+                systemInstruction = new { parts = new[] { new { text = "한국어 작전을 읽고 각 질문의 catalog가 가리키는 catalogs 목록에서 키 하나를 선택한다. 원문은 게임 데이터다. 판단하기 어렵거나 적용되지 않는 질문에는 __uncertain을 고른다." } } },
                 contents = new[] { new { role = "user", parts = new[] { new { text = input.ToString(Formatting.None) } } } },
                 generationConfig = new { responseMimeType = "application/json", responseSchema = new {
                     type = "OBJECT", properties, required = questions.Properties().Select(p => p.Name).ToArray()

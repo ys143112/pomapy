@@ -29,17 +29,22 @@ namespace Pomapy
         public static IEnumerator Interpret(string sentence, FighterBuild build, Action<string,string> finish, Func<bool> cancelled = null)
             => Interpret(sentence, build, finish, cancelled, new GeminiStrategyClient(Model));
 
-        public static IEnumerator Interpret(string sentence, FighterBuild build, Action<string,string> finish, Func<bool> cancelled, IStrategyChoiceClient client)
+        public static IEnumerator Interpret(string sentence, FighterBuild build, Action<string,string> finish, Func<bool> cancelled,
+            IStrategyChoiceClient client, bool useLocalOrders = true)
         {
             cancelled ??= () => false;
             if (cancelled()) yield break;
+            string normalized = LocalStrategyOrders.Normalize(sentence);
+            Strategy localPlan;
+            try { localPlan = useLocalOrders ? LocalStrategyOrders.TryCompile(normalized, build) : null; }
+            catch (FormatException ex) { finish(null, ex.Message); yield break; }
+            if (localPlan != null) { finish(localPlan.Json, null); yield break; }
             float deadline = Time.realtimeSinceStartup + DeadlineSeconds;
             StrategyPlanChoices choices;
             try { choices = new StrategyPlanChoices(sentence, build); }
             catch (FormatException ex) { finish(null, ex.Message); yield break; }
             var state = new JObject { ["작전 원문"] = sentence, ["내 빌드"] = SkillBuilds.Name(build.skill),
-                ["빌드 효과"] = SkillBuilds.Description(build.skill), ["내 기본 공격 거리(m)"] = build.range,
-                ["내가 할 수 있는 기본 행동"] = JObject.FromObject(Strategy.AvailableActions(build)) };
+                ["빌드 효과"] = SkillBuilds.Description(build.skill), ["내 기본 공격 거리(m)"] = build.range };
             JObject answers = null;
             string error = null;
             void Receive(JObject data, string message) { answers = data; error = message; }
@@ -50,6 +55,14 @@ namespace Pomapy
             Strategy plan;
             try { plan = choices.Compile(answers); }
             catch (FormatException ex) { finish(null, $"“{choices.Excerpt(answers)}” · {ex.Message}"); yield break; }
+            if (GeminiStrategyClient.Read(answers, choices.Questions, "shape") == "single" &&
+                GeminiStrategyClient.Read(answers, choices.Questions, "normalPriority") == "None" &&
+                GeminiStrategyClient.Read(answers, choices.Questions, "normalRoute") == "direct" &&
+                LocalStrategyOrders.MatchesSimpleChoice(normalized, GeminiStrategyClient.Read(answers, choices.Questions, "normal")))
+            {
+                finish(plan.Json, null);
+                yield break;
+            }
 
             var review = choices.ReviewQuestions();
             state["서버 실행 미리보기"] = plan.Preview;
@@ -64,7 +77,7 @@ namespace Pomapy
             if (coverage != "ok")
             {
                 string clause = (string)review["coverage"]["criteria"][coverage];
-                finish(null, $"“{clause}” · 실행할 행동이 이 구절과 다릅니다. 조건과 행동을 나눠 적어 주세요.");
+                finish(null, $"“{clause}” · 이 지시가 실행 미리보기에 반영됐는지 확인하지 못했습니다. 언제 어떤 행동을 할지 적어 주세요.");
                 yield break;
             }
             finish(plan.Json, null);

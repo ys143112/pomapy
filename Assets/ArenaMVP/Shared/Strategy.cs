@@ -18,6 +18,9 @@ namespace Pomapy
 
     public sealed partial class Strategy
     {
+        public const string DistanceExample = "상대가 가까이 오면 물러나고, 3m 거리를 유지해";
+        public const string AmbushExample = "제자리를 지키다가 상대가 기본 공격 사거리에 들어오면 때려";
+
         sealed class Condition
         {
             public string field, op;

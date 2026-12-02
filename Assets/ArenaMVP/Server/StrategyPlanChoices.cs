@@ -12,11 +12,20 @@ namespace Pomapy
     {
         readonly JObject actionLabels = new JObject(), guardLabels = new JObject();
         readonly Dictionary<string,JArray> rows = new Dictionary<string,JArray>();
+        readonly JObject aimLabels = new JObject { ["Default"] = "스킬 기본 조준", ["Unsupported"] = "지원하는 조준 방식이 없음" };
+        readonly Dictionary<string,JToken> aimTargets = new Dictionary<string,JToken>();
         readonly Dictionary<string,(string sensor, JToken value)> guards = new Dictionary<string,(string,JToken)>();
         readonly JObject excerpts = new JObject();
         readonly string sentence;
         readonly FighterBuild build;
         internal readonly JObject Questions;
+        internal static JObject ComposeAttack(string priority, JToken target, string outside, string cooldown)
+        {
+            var attack = new JObject { ["action"] = priority, ["onCooldown"] = cooldown };
+            if (target != null) attack["target"] = target.DeepClone();
+            if (outside != null) attack["onOutOfRange"] = outside;
+            return attack;
+        }
 
         public StrategyPlanChoices(string sentence, FighterBuild build)
         {
@@ -24,37 +33,24 @@ namespace Pomapy
             this.build = build;
             var available = Strategy.AvailableActions(build);
             bool canDodgeReturn = available.ContainsKey("EvadeProjectile") && available.ContainsKey("GoTo");
+            var priorities = new JObject { ["None"] = "별도로 우선 실행할 공격이나 스킬 없음", ["Unsupported"] = "요청한 공격을 지원하지 않음" };
             foreach (var action in available)
             {
-                if (action.Key == "GoTo" || action.Key == "UseSkill") continue;
-                AddAction(action.Key, action.Value, action.Key);
-                if (available.ContainsKey("BasicAttack") && action.Key != "BasicAttack" && action.Key != "AimedStrike")
-                    AddAction(action.Key + "Strike", action.Value + ". 사거리 안에서 기본 공격 우선", action.Key, true);
+                if (action.Key is "BasicAttack" or "AimedStrike" or "UseSkill")
+                    priorities[action.Key] = action.Key == "UseSkill" ? SkillBuilds.ActionLabel(build.skill) + " · " + action.Value : action.Value;
+                else if (action.Key != "GoTo") AddAction(action.Key, action.Value, action.Key);
             }
             if (available.ContainsKey("GoTo"))
                 AddAction("DuelStart", "경기 시작 때 내 자리로 이동", new JObject { ["goTo"] = "DuelStart" });
-            if (available.ContainsKey("Approach") && available.ContainsKey("AimedStrike"))
-                AddAction("ApproachAimed", "예고 공격 사거리까지 접근한 뒤 방향을 고정하고 공격",
-                    new JObject { ["action"] = "AimedStrike", ["onOutOfRange"] = "Approach" });
-            if (available.ContainsKey("Approach") && available.ContainsKey("BasicAttack"))
-                foreach (var side in new[] { "StrafeLeft", "StrafeRight" }.Where(available.ContainsKey))
-                    AddAction("Fight" + side, "붙어서 기본 공격, 재사용 대기 중 " + available[side],
-                        new JObject { ["action"] = "BasicAttack", ["onOutOfRange"] = "Approach", ["onCooldown"] = side });
-            void AddCast(string id, string where, JToken target, bool canChase)
+            void AddAim(string id, string where, JToken target)
             {
-                if (rows.ContainsKey("Cast" + id)) return;
-                var cast = new JObject { ["action"] = "UseSkill", ["target"] = target };
-                string label = SkillBuilds.ActionLabel(build.skill) + " · " + where;
-                AddAction("Cast" + id, label + ". 사거리 밖에서 대기", cast);
-                if (canChase && available.ContainsKey("Approach"))
-                {
-                    var chase = (JObject)cast.DeepClone();
-                    chase["onOutOfRange"] = "Approach";
-                    AddAction("ChaseCast" + id, label + ". 사거리 밖이면 접근", chase);
-                }
+                if (aimTargets.ContainsKey(id)) return;
+                if (aimLabels.Count >= 255) throw new FormatException("조준할 위치의 후보가 너무 많습니다. 조건을 줄여 주세요.");
+                aimTargets.Add(id, target);
+                aimLabels.Add(id, where);
             }
             foreach (var target in SkillBuilds.SupportedTargets(build.skill))
-                AddCast(target.ToString(), SkillBuilds.TargetLabel(target), target.ToString(), target != SkillTarget.Self);
+                AddAim(target.ToString(), SkillBuilds.TargetLabel(target), target.ToString());
 
             var sensors = Strategy.AvailableSensors(build);
             foreach (string id in new[] { "enemyClosing", "enemyRetreating", "attackReady", "skillReady", "recentHit",
@@ -80,8 +76,8 @@ namespace Pomapy
                     if (SkillBuilds.SupportsOffsetTarget(build.skill) && n > 0 && n <= SkillBuilds.MaxAimOffset)
                     {
                         string id = "Forward" + n.ToString("R", CultureInfo.InvariantCulture);
-                        AddCast(id, "상대가 움직이는 방향으로 현재 위치보다 " + m.Value + " 앞",
-                            new JObject { ["anchor"] = "Enemy", ["direction"] = "EnemyTravel", ["meters"] = n }, true);
+                        AddAim(id, "상대가 움직이는 방향으로 현재 위치보다 " + m.Value + " 앞",
+                            new JObject { ["anchor"] = "Enemy", ["direction"] = "EnemyTravel", ["meters"] = n });
                     }
                     foreach (string id in new[] { "distance", "stageTravel", "wallDistance", "centerDistance" })
                         AddGuard(id, n, sensors[id] + " · " + m.Value);
@@ -126,19 +122,18 @@ namespace Pomapy
             if (excerpts.Count == 1 && (string)excerpts["part0"] == sentence) excerpts.RemoveAll();
             excerpts["whole"] = sentence;
             var shapes = new JObject {
-                ["single"] = "지속 행동 하나. 접근하며 기본 공격처럼 선택지 하나로 표현되는 조합 포함",
+                ["single"] = "하나의 지속 작전. 이동·대기와 우선 공격을 병행하거나 공격 자체의 준비·사거리만 확인하는 경우 포함",
                 ["conditional"] = "한 조건이 참인 동안 행동을 바꾸고 거짓이면 평소 행동. 매 순간 다시 판단",
                 ["sequence"] = "평소 행동을 하다가 한 조건을 충족한 뒤 다음 행동으로 영구 전환. 직접 명중·피격 횟수 포함",
                 ["repeat"] = "첫 조건에서 두 번째 행동으로, 두 번째 조건에서 첫 행동으로 돌아가 반복",
+                ["needsTransition"] = "행동을 순서대로 하라고 했지만 언제 다음 행동으로 갈지 원문에 없음",
                 ["unsupported"] = "장착 빌드에 없거나 가능한 행동·조건·순서만으로 전체 지시를 보존할 수 없음"
             };
             if (canDodgeReturn) shapes["dodgeReturn"] = "서리창 경로 회피, 비행이 끝나면 직전 자리 복귀, 다음 창을 기다림. 추가 행동 없음";
             actionLabels["unsupported"] = "이 중 원문이 요구한 행동을 표현할 수 없음";
             guardLabels["unsupported"] = "해당하는 관측과 원문 수치가 없음";
             Questions = new JObject {
-                ["shape"] = GeminiStrategyClient.Choice("원문 전체의 실행 구조는 무엇인가? 금지·횟수·순서·주체·단위까지 모두 보존해야 한다.", shapes),
-                ["normal"] = GeminiStrategyClient.Choice("조건 전 또는 조건이 거짓일 때 내 행동은? 단일 행동이면 그 행동. '두 번 맞히면'은 먼저 접근해 기본 공격, '맞으면'은 별도 지시 없으면 대기. 금지된 공격·추격을 추가하지 않는다.", actionLabels),
-                ["changed"] = GeminiStrategyClient.Choice("조건 충족 시 내 행동은 무엇인가? 공격 지시와 공격 금지를 구별한다.", actionLabels)
+                ["shape"] = GeminiStrategyClient.Choice("원문 전체의 실행 구조는 무엇인가? 구두점만으로 순서를 만들지 않는다. 도망과 스킬 사용처럼 순서 조건 없이 병행하면 single. 명시한 순서의 전환 기준이 없으면 needsTransition.", shapes)
             };
             if (excerpts.Count > 1)
                 Questions["problem"] = GeminiStrategyClient.Choice("실행하기 가장 어려운 지시의 원문 구절은? 문장 전체의 관계가 원인이면 whole.", excerpts);
@@ -150,18 +145,20 @@ namespace Pomapy
             }
             AskGuard("enter", "평소 행동에서 다음 행동으로 바뀌는 조건의");
             AskGuard("return", "반복 시 두 번째 행동을 마치고 처음으로 돌아가는 조건의");
-            if (SkillBuilds.Active(build.skill))
+            var fallback = new JObject { ["Default"] = "따로 지시하지 않았으므로 이 구간에서 선택한 기본 이동을 따름",
+                ["Unsupported"] = "이 상황의 이동을 표현할 수 없음" };
+            foreach (var move in Strategy.AvailableFallbacks(build)) fallback[move.ToString()] = Strategy.Label(move);
+            var routes = new JObject { ["direct"] = "별도 우회 지시 없음", ["avoid"] = "적 불장판을 피해 이동" };
+            foreach (var id in new[] { "normal", "changed" })
             {
-                var fallback = new JObject();
-                foreach (var move in Strategy.AvailableFallbacks(build)) fallback[move.ToString()] = Strategy.Label(move);
-                fallback["unsupported"] = "원문이 요구한 스킬 재사용 중 행동을 표현할 수 없음";
-                foreach (var id in new[] { "normal", "changed" })
-                {
-                    string when = id == "normal" ? "평소 행동" : "조건 달성 후 행동";
-                    Questions[id + "Cooldown"] = GeminiStrategyClient.Choice(when + "에서 내 스킬을 다시 쓸 때까지 어떻게 움직이는가? 별도 지시가 없으면 Wait.", fallback);
-                    Questions[id + "Route"] = GeminiStrategyClient.Choice(when + "에서 스킬 사거리 접근이나 재사용 대기 중 적 불장판을 우회하라고 했는가?",
-                        new JObject { ["direct"] = "별도 우회 지시 없음", ["avoid"] = "적 불장판을 피해 이동" });
-                }
+                string when = id == "normal" ? "평소 또는 조건 전" : "조건 달성 후 또는 참인 동안";
+                Questions[id] = GeminiStrategyClient.Choice(when + "의 기본 이동·대기는? 이 질문은 공격·스킬과 별개다. '두 번 맞히면'을 달성할 때는 별도 이동 지시가 없으면 접근, '두 번 맞으면'에 이동 지시가 없으면 대기. 금지한 추격을 넣지 않는다.", actionLabels);
+                Questions[id + "Priority"] = GeminiStrategyClient.Choice(when + "에 이동보다 먼저 시도하는 공격·스킬은? 공격 지시나 명중 목표가 없거나 금지됐다면 None. '내가 두 번 맞히면' 달성에 필요한 공격을, '내가 두 번 맞으면'과 구분한다. 이 목록으로 여러 공격을 동시에 표현할 수 없으면 Unsupported.", priorities);
+                Questions[id + "Outside"] = GeminiStrategyClient.Choice(when + "에 공격 사거리 밖이라는 이유로 기본 이동을 바꾸라는 명시적 지시가 있나? 별도 사거리 지시가 없으면 Default.", fallback);
+                Questions[id + "Cooldown"] = GeminiStrategyClient.Choice(when + "에 공격 재사용 중이라는 이유로 기본 이동을 바꾸라는 명시적 지시가 있나? 별도 재사용 지시가 없으면 Default.", fallback);
+                Questions[id + "Route"] = GeminiStrategyClient.Choice(when + "에 적 불장판을 피해 이동하라고 했나?", routes);
+                if (available.ContainsKey("UseSkill"))
+                    Questions[id + "Aim"] = GeminiStrategyClient.Choice(when + "에 장착 스킬을 어디에 쓰나? 위치를 지정하지 않으면 Default.", aimLabels);
             }
         }
 
@@ -171,12 +168,11 @@ namespace Pomapy
             _ => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) ? n : double.PositiveInfinity
         };
 
-        void AddAction(string key, string label, JToken action, bool strike = false)
+        void AddAction(string key, string label, JToken action)
         {
             if (actionLabels.Count >= 254) throw new FormatException("행동의 거리 지정이 너무 많습니다. 작전을 나눠 주세요.");
             actionLabels[key] = label;
             var row = new JObject { ["all"] = new JArray(), ["do"] = action };
-            if (strike) row["strike"] = true;
             rows.Add(key, new JArray(row));
         }
 
@@ -211,18 +207,55 @@ namespace Pomapy
             string Pick(string id) => GeminiStrategyClient.Read(answers, Questions, id);
             string shape = Pick("shape");
             if (shape == "unsupported") throw new FormatException("현재 빌드와 지원하는 행동·조건으로 이 지시를 모두 표현할 수 없습니다.");
+            if (shape == "needsTransition") throw new FormatException("첫 행동을 언제 끝내고 다음 행동으로 바꿀지 적어 주세요.");
             if (shape == "dodgeReturn") return Strategy.Parse(StrategyCompiler.DodgeAndReturnPlan, build);
             JArray Rows(string id)
             {
-                if (!rows.TryGetValue(Pick(id), out var selected)) throw new FormatException("빌드에서 실행할 행동을 정할 수 없습니다.");
+                string choice = Pick(id);
+                if (!rows.TryGetValue(choice, out var selected)) throw new FormatException("빌드에서 실행할 행동을 정할 수 없습니다.");
                 var result = (JArray)selected.DeepClone();
-                if (result[0]["do"] is JObject attack && (string)attack["action"] == "UseSkill")
+                string priority = Pick(id + "Priority");
+                if (priority == "Unsupported") throw new FormatException("지시한 공격 또는 스킬을 이 빌드에서 실행할 수 없습니다.");
+                if (priority != "None")
                 {
-                    var fallback = Pick(id + "Cooldown");
-                    if (fallback == "unsupported") throw new FormatException("스킬 재사용 중 행동을 표현할 수 없습니다.");
-                    attack["onCooldown"] = fallback;
-                    if (Pick(id + "Route") == "avoid") attack["avoid"] = "EnemyFire";
+                    string outside = Pick(id + "Outside");
+                    string cooldown = Pick(id + "Cooldown");
+                    if (outside == "Unsupported" || cooldown == "Unsupported")
+                        throw new FormatException("사거리 밖이나 재사용 중에 요청한 이동을 표현할 수 없습니다.");
+
+                    if (priority == "BasicAttack" && outside == "Default" && cooldown == "Default")
+                    {
+                        foreach (JObject row in result) row["strike"] = true;
+                    }
+                    else
+                    {
+                        var row = (JObject)result[0];
+                        if (result.Count != 1 || row["do"].Type != JTokenType.String)
+                            throw new FormatException("지정 거리나 목적지 이동과 이 공격을 한 구간에 합칠 수 없습니다. 이동과 공격을 조건으로 나눠 주세요.");
+                        string movement = (string)row["do"];
+                        JToken target = null;
+                        if (priority == "UseSkill")
+                        {
+                            string aim = Pick(id + "Aim");
+                            if (aim == "Default") target = new JValue(SkillBuilds.DefaultTarget(build.skill).ToString());
+                            else if (!aimTargets.TryGetValue(aim, out target))
+                                throw new FormatException("장착한 스킬로 지정한 곳을 조준할 수 없습니다.");
+                        }
+                        string outsideAction = outside == "Default"
+                            ? (JToken.DeepEquals(target, new JValue("Self")) ? null : movement)
+                            : outside;
+                        row["do"] = ComposeAttack(priority, target, outsideAction, cooldown == "Default" ? movement : cooldown);
+                    }
                 }
+                if (Pick(id + "Route") == "avoid")
+                    foreach (JObject row in result)
+                    {
+                        var action = row["do"];
+                        if (action.Type == JTokenType.String && (string)action == "Wait") continue;
+                        var routed = action as JObject ?? new JObject { ["move"] = action.DeepClone() };
+                        routed["avoid"] = "EnemyFire";
+                        row["do"] = routed;
+                    }
                 return result;
             }
             JArray Guard(string prefix)

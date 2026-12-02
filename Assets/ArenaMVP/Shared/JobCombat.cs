@@ -80,10 +80,10 @@ namespace Pomapy
             s.lastSkillTick = tick;
             s.skillUses++;
             s.nextAttack = Math.Max(s.nextAttack, tick + 12);
-            if (s.skill == SkillBuild.FireField || s.skill == SkillBuild.Grove) job.castUntil = tick + SkillBuilds.PlantTicks;
+            int windup = SkillBuilds.CastWindupTicks(s.skill);
+            if (windup > 0) job.castUntil = tick + windup;
             if (SkillBuilds.Projectile(s.skill))
             {
-                job.castUntil = tick + SkillBuilds.ThrowTicks;
                 job.flightTicks = FlightTicks(Vector2.Distance(from, target));
                 job.endFlight = -1;
             }

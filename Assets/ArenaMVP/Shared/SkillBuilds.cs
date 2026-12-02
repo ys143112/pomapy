@@ -24,6 +24,11 @@ namespace Pomapy
         public static bool Active(SkillBuild build) => build == SkillBuild.Pyromancer || build == SkillBuild.FireField ||
             build == SkillBuild.Frost || build == SkillBuild.Grove || build == SkillBuild.Knight;
         public static bool Projectile(SkillBuild build) => build == SkillBuild.Pyromancer || build == SkillBuild.Frost;
+        public static int CastWindupTicks(SkillBuild build) => build switch {
+            SkillBuild.FireField or SkillBuild.Grove => PlantTicks,
+            SkillBuild.Pyromancer or SkillBuild.Frost => ThrowTicks,
+            _ => 0
+        };
         public static bool SupportsOffsetTarget(SkillBuild build) => build == SkillBuild.FireField || Projectile(build);
         public static double MaxAimOffset => 2 * BattleSimulation.CourtRadius;
         public static SkillTarget DefaultTarget(SkillBuild build) =>
