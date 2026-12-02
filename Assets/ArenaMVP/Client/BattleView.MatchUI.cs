@@ -36,8 +36,8 @@ namespace Pomapy
         {
             var s = root.State;
             bool initial = s.phase == Phase.InitialInput;
-            if (!initial && root.MySeat is 0 or 1)
-                BuildChat(32, 547, false, root.MySeat);
+            if (!initial && root.MySeat is (0 or 1))
+                BuildChat(32, 492, true, root.MySeat);
             var band = Plate(screen,"Phase",32,133,1216,53);
             Icon(band,initial ? Symbol.Quill : Symbol.Pause,18,13,26,Gold);
             Label(band,"Heading",56,4,257,43,24,Paper,initial ? "첫 작전 작성" : "전투 일시정지",true);
@@ -124,6 +124,8 @@ namespace Pomapy
         void ResultScreen()
         {
             var s = root.State;
+            if (root.MySeat is 0 or 1)
+                BuildChat(32, 331, false, root.MySeat);
             var card = Plate(screen,"Result",32,493,1216,205);
             Icon(card,Symbol.Trophy,21,16,44,Gold);
             Label(card,"Time",79,7,735,23,15,Gold,"경기 결과    /    "+Clock(s.combatTick),true);

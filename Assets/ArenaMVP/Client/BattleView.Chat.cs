@@ -96,7 +96,7 @@ namespace Pomapy
         void SendChat(int player)
         {
             var state = root.State;
-            if (state == null || state.phase != Phase.Fighting || state.matchId != chatMatch ||
+            if (state == null || state.phase is not (Phase.Fighting or Phase.Editing) || state.matchId != chatMatch ||
                 root.Connected != 2 || root.MySeat != player || !chatInput) return;
             var message = chatInput.text.Trim();
             double now = Time.realtimeSinceStartupAsDouble;
