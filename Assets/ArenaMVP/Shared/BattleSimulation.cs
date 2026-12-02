@@ -16,6 +16,7 @@ namespace Pomapy
         readonly Strategy.Memory[] memory = new Strategy.Memory[2];
         readonly bool[] startAfterStrike = new bool[2];
         readonly Vector2[] wallHeading = new Vector2[2];
+        readonly Vector2[] duelStarts = new Vector2[2];
         MatchState State => match.State;
         FighterBuild[] Builds => match.Builds;
         readonly List<BattleEvent> events = new List<BattleEvent>();
@@ -46,6 +47,7 @@ namespace Pomapy
             for (int p = 0; p < 2; p++)
             {
                 memory[p] = new Strategy.Memory();
+                duelStarts[p] = new Vector2(State.seats[p].x, State.seats[p].z);
                 startAfterStrike[p] = false;
                 wallHeading[p] = Vector2.zero;
             }
@@ -58,11 +60,25 @@ namespace Pomapy
             if (!startAfterStrike[p]) StartStrategy(p);
         }
 
-        struct Decision { public Move selected, actual; public int rule; public Strategy.Intent intent; }
+        struct Decision
+        {
+            public Move selected, actual;
+            public int rule;
+            public Strategy.Intent intent;
+            public Vector2 castPoint;
+            public Vector2? aimApproach;
+            public float approachRange;
+            public Vector2 previousEnemyStep;
+            public Vector2 orbitPivot;
+            public Vector2? waypoint;
+            public float waypointStopDistance;
+        }
 
         void StartStrategy(int p)
         {
-            memory[p].Enter(0, State.combatTick, "작전 시작");
+            memory[p].savedPositions.Clear();
+            Array.Clear(memory[p].visits, 0, memory[p].visits.Length);
+            memory[p].Enter(0, State.combatTick, State.seats[p].travelled, "작전 시작");
             State.seats[p].stage = State.seats[p].stageReason = "";
             startAfterStrike[p] = false;
         }
@@ -81,16 +97,37 @@ namespace Pomapy
             bool attackReady = State.combatTick >= s.nextAttack;
             bool canAttack = distance <= b.range + .00001f && attackReady;
             var enemy = State.seats[1-p];
+            var position = new Vector2(s.x, s.z);
+            var previousPosition = position - new Vector2(s.stepX, s.stepZ);
+            // Measure the enemy's last displacement against our stationary, previous position.
+            var enemyOffset = new Vector2(enemy.x, enemy.z) - previousPosition;
+            var previousEnemyOffset = enemyOffset - new Vector2(enemy.stepX, enemy.stepZ);
+            int tick = State.combatTick;
+            bool incomingBolt = SkillBuilds.Projectile(enemy.skill) && enemy.lastSkillTick >= 0 && enemy.job.endFlight < 0;
+            bool projectileOnCourse = incomingBolt && ProjectileOnCourse(enemy, position);
+            bool Recent(int eventTick) => eventTick >= 0 && eventTick <= tick && tick - eventTick <= HitWindow;
             var observation = new Strategy.Observation {
-                hpRatio = (double)s.hp / s.maxHp, distance = distance, tick = State.combatTick,
-                recentHit = State.combatTick < s.recentUntil, attackReady = attackReady,
-                skillReady = SkillBuilds.Ready(s, State.combatTick),
+                position = position, enemyPosition = new Vector2(enemy.x, enemy.z), previousEnemyStep = new Vector2(enemy.stepX, enemy.stepZ),
+                duelStart = duelStarts[p],
+                hpRatio = (double)s.hp / s.maxHp, enemyHpRatio = (double)enemy.hp / enemy.maxHp, distance = distance, tick = tick,
+                centerDistance = position.magnitude, wallDistance = Mathf.Min(CourtHalfWidth - Mathf.Abs(s.x), CourtHalfDepth - Mathf.Abs(s.z)),
+                travelled = s.travelled,
+                recentHit = tick < s.recentUntil, recentMiss = Recent(s.lastMiss), recentDamage = Recent(s.lastImpactTick) && s.lastDamageTaken > 0,
+                enemyMissedStrike = Recent(enemy.lastMiss),
+                enemyMissedProjectile = SkillBuilds.Projectile(enemy.skill) && Recent(enemy.job.endFlight) && enemy.job.endFlight != enemy.job.impactTick,
+                attackReady = attackReady, skillReady = SkillBuilds.Ready(s, tick),
+                attackCooldownSeconds = Math.Max(0, s.nextAttack - tick) / (double)Hz,
+                skillCooldownSeconds = SkillBuilds.Active(s.skill) ? Math.Max(0, s.job.nextCast - tick) / (double)Hz : double.NaN,
                 inSkillRange = SkillBuilds.InRange(s.skill, distance),
                 inEnemyFire = InsideZone(enemy, s, SkillBuild.FireField),
-                incomingBolt = SkillBuilds.Projectile(enemy.skill) && enemy.lastSkillTick >= 0 && enemy.job.endFlight < 0,
-                inOwnGrove = InsideZone(s, s, SkillBuild.Grove),
-                counterReady = s.job.counterUntil > State.combatTick,
-                enemyClosing = State.seats[1-p].closing, enemyWindingUp = State.seats[1-p].windupUntil >= State.combatTick
+                enemyInOwnFire = InsideZone(s, enemy, SkillBuild.FireField),
+                incomingBolt = incomingBolt, projectileOnCourse = projectileOnCourse,
+                incomingFrost = enemy.skill == SkillBuild.Frost && incomingBolt,
+                frostOnCourse = enemy.skill == SkillBuild.Frost && projectileOnCourse,
+                inOwnGrove = InsideZone(s, s, SkillBuild.Grove), ownGroveActive = ZoneActive(s, SkillBuild.Grove),
+                counterReady = s.job.counterUntil > tick, enemyGuarding = InsideGuard(enemy),
+                enemyClosing = enemy.closing, enemyRetreating = enemyOffset.magnitude > previousEnemyOffset.magnitude + .001f,
+                enemyWindingUp = enemy.windupUntil >= tick, enemyInMeleeRange = distance <= Builds[1-p].range + .00001f
             };
             Strategy.Intent intent = null;
             Move selected;
@@ -99,18 +136,37 @@ namespace Pomapy
             {
                 intent = match.Active(p).Evaluate(observation,memory[p],out s.stage,out rule);
                 s.stageReason = memory[p].reason;
-                selected = intent.Choose(distance,canAttack);
+                selected = intent.Choose(distance,canAttack,memory[p].orbitLeftDegrees);
             }
             else selected = match.Active(p).Select(observation.hpRatio,distance,observation.recentHit,out rule,attackReady);
-            bool striking = selected == Move.BasicAttack || selected == Move.AimedStrike;
-            var actual = !Strategy.Permitted(selected,b) || s.windupUntil >= 0 || s.job.castUntil > State.combatTick || (striking && !canAttack) ||
-                (selected == Move.UseSkill && !(observation.skillReady && observation.inSkillRange)) ||
-                (selected == Move.Approach && distance <= b.range) ? Move.Wait : selected;
-            return new Decision { selected = selected, actual = actual, rule = rule, intent = intent };
+            var d = new Decision {
+                selected = selected, rule = rule, intent = intent, orbitPivot = observation.enemyPosition
+            };
+            if (!Strategy.Permitted(selected,b) || s.windupUntil >= 0 || s.job.castUntil > State.combatTick)
+                d.actual = Move.Wait;
+            else
+                d.actual = Strategy.ResolveMove(intent, selected, b, observation, out d.approachRange, out d.aimApproach);
+            if (d.actual == Move.UseSkill)
+            {
+                var target = intent?.target ?? SkillBuilds.DefaultTarget(s.skill);
+                d.castPoint = intent?.offsetAim?.Point(position, observation.enemyPosition, observation.previousEnemyStep) ??
+                    CastPoint(s.skill, target, position, observation.enemyPosition, observation.previousEnemyStep);
+            }
+            if (d.actual == Move.GoTo)
+            {
+                d.waypoint = intent.waypoint.NextDestination(observation, memory[p]);
+                d.waypointStopDistance = intent.waypoint.stopDistance;
+                if (!d.waypoint.HasValue) d.actual = Move.Wait;
+            }
+            return d;
         }
 
-        static Vector2 InsideCourt(Vector2 position) =>
-            new Vector2(Mathf.Clamp(position.x,-6,6), Mathf.Clamp(position.y,-4,4));
+        internal const float CourtHalfWidth = 6f;
+        internal const float CourtHalfDepth = 4f;
+        internal static readonly double CourtRadius = Math.Sqrt(CourtHalfWidth * CourtHalfWidth + CourtHalfDepth * CourtHalfDepth);
+        static float CombatDistance(Vector2 delta) => Mathf.Round(delta.magnitude * 10000f) / 10000f;
+        internal static Vector2 InsideCourt(Vector2 position) =>
+            new Vector2(Mathf.Clamp(position.x,-CourtHalfWidth,CourtHalfWidth), Mathf.Clamp(position.y,-CourtHalfDepth,CourtHalfDepth));
 
         // Keep running along a blocking wall. Turn onto the next edge at a corner
         // instead of alternating between a clipped step and a step back into it.
@@ -141,6 +197,78 @@ namespace Pomapy
 
         static bool IsStrafe(Move move) => move == Move.StrafeLeft || move == Move.StrafeRight;
 
+        // Measure this animal's displacement about the opponent's position at the start
+        // of the tick. A moving opponent cannot complete a turn for a stationary animal.
+        static double LeftTurn(Vector2 start, Vector2 end, Vector2 pivot)
+        {
+            var a = start - pivot;
+            var b = end - pivot;
+            if (a.sqrMagnitude < 1e-8f || b.sqrMagnitude < 1e-8f) return 0;
+            double cross = (double)a.x * b.y - (double)a.y * b.x;
+            double dot = (double)a.x * b.x + (double)a.y * b.y;
+            // Passing through the pivot on a straight line is not a half-turn.
+            if (dot <= 0 && (ClosestPointOnPath(pivot, start, end) - pivot).sqrMagnitude < 1e-8f) return 0;
+            return -Math.Atan2(cross, dot) * (180d / Math.PI);
+        }
+
+        void FinishOrbitStep(int p, Decision decision, Vector2 start, ref Vector2 end, Vector2 pivot)
+        {
+            var state = memory[p];
+            double turn = LeftTurn(start, end, pivot);
+            var intent = decision.intent;
+            if (intent != null && intent.orbitDegrees > 0 && decision.actual == intent.move)
+            {
+                int side = intent.move == Move.StrafeLeft ? 1 : -1;
+                double remaining = intent.RemainingOrbit(state.orbitLeftDegrees);
+                if (side * turn >= remaining && remaining > 0)
+                {
+                    // Stop at the intersection of the walked segment and the requested final bearing.
+                    double angle = -side * remaining * Math.PI / 180d;
+                    var offset = start - pivot;
+                    double x = offset.x * Math.Cos(angle) - offset.y * Math.Sin(angle);
+                    double y = offset.x * Math.Sin(angle) + offset.y * Math.Cos(angle);
+                    var delta = end - start;
+                    double denominator = x * delta.y - y * delta.x;
+                    if (denominator != 0)
+                        end = Vector2.Lerp(start, end, (float)((y * offset.x - x * offset.y) / denominator));
+                    state.orbitLeftDegrees = side * intent.orbitDegrees;
+                    return;
+                }
+            }
+            state.orbitLeftDegrees += turn;
+        }
+
+        static bool IsDisengage(Move move) => move == Move.DisengageLeft || move == Move.DisengageRight;
+
+        Vector2 DisengagePosition(int p, Vector2 start, Vector2 toward, Vector2 opponent, Move move, float step)
+        {
+            float side = move == Move.DisengageLeft ? 1f : -1f;
+            var tangent = new Vector2(-toward.y, toward.x) * side;
+            var direction = (tangent - toward).normalized;
+            var desired = start + direction * step;
+            var clipped = InsideCourt(desired);
+            if (Mathf.Abs(desired.x) < CourtHalfWidth && Mathf.Abs(desired.y) < CourtHalfDepth)
+            {
+                wallHeading[p] = Vector2.zero;
+                return desired;
+            }
+            if (wallHeading[p] == Vector2.zero)
+            {
+                // Keep the requested component that is free along the wall.
+                if (clipped != start) return clipped;
+                if (clipped.x != desired.x && clipped.y != desired.y)
+                {
+                    // Both axes are blocked at a corner. Choose the exit farther from the opponent.
+                    var exitX = new Vector2(-Mathf.Sign(direction.x), 0);
+                    var exitZ = new Vector2(0, -Mathf.Sign(direction.y));
+                    var away = start - opponent;
+                    wallHeading[p] = Vector2.Dot(exitX, away) >= Vector2.Dot(exitZ, away) ? exitX : exitZ;
+                }
+            }
+            // Keep a blocked corner's exit until the requested diagonal opens into the court.
+            return RetreatPosition(p, start, direction, opponent, step);
+        }
+
         static Vector2 StrafePosition(Vector2 start, Vector2 opponent, Vector2 toward, Move move, Move other, float step)
         {
             var left = new Vector2(-toward.y, toward.x);
@@ -159,8 +287,18 @@ namespace Pomapy
         {
             var s = State.seats[p];
             var b = Builds[p];
-            if (d.actual != Move.Retreat) wallHeading[p] = Vector2.zero;
+            if (d.actual != s.actualMove || (d.actual != Move.Retreat && !IsDisengage(d.actual))) wallHeading[p] = Vector2.zero;
             var start = new Vector2(s.x, s.z);
+            if (d.aimApproach.HasValue)
+            {
+                // This is a firing stance calculated from the pre-step snapshot, not a moving opponent.
+                opponent = d.aimApproach.Value;
+                var toStance = opponent - start;
+                distance = toStance.magnitude;
+                toward = toStance.normalized;
+                other = Move.Wait;
+                d.previousEnemyStep = Vector2.zero;
+            }
             s.stepX = s.stepZ = 0;
             Vector2 end;
             float speedScale = State.combatTick < s.job.slowUntil ? SkillBuilds.FrostSpeed : 1f;
@@ -183,13 +321,17 @@ namespace Pomapy
             }
             else if (d.actual == Move.Approach)
             {
-                float gap = Mathf.Max(0, distance - b.range);
-                float step = Mathf.Min(maxStep, other == Move.Approach ? gap * 0.5f : gap);
+                float gap = Mathf.Max(0, distance - d.approachRange);
+                float step = Mathf.Min(maxStep, Strategy.ClosesToRange(other) ? gap * 0.5f : gap);
                 end = InsideCourt(start + toward * step);
             }
             else if (d.actual == Move.Retreat) end = RetreatPosition(p, start, -toward, opponent, maxStep);
             else if (IsStrafe(d.actual)) end = StrafePosition(start, opponent, toward, d.actual, other, maxStep);
-            else return;
+            else if (IsDisengage(d.actual)) end = DisengagePosition(p, start, toward, opponent, d.actual, maxStep);
+            else if (!TryTacticalStep(p, d, other, start, opponent, toward, maxStep, out end)) return;
+            if (d.intent != null && d.intent.avoidEnemyFire)
+                end = AvoidEnemyField(p, d, start, end, opponent, maxStep);
+            if (d.intent != null) FinishOrbitStep(p, d, start, ref end, d.orbitPivot);
             if (end == start) d.actual = Move.Wait;
             var displacement = end - start;
             s.stepX = displacement.x;
@@ -199,19 +341,25 @@ namespace Pomapy
             s.z = end.y;
         }
 
-        // Both decisions use the starting snapshot. Resolve the retreat displacement
-        // before capping pursuit at melee range so a moving target can be caught.
+        // Pursuit can use the opponent's displacement once both moves have been chosen.
+        // A caster closing only to skill range yields ground to a simultaneous closer approach.
+        static bool ApproachAfter(Decision follower, Decision leader) => follower.actual == Move.Approach &&
+            (leader.actual == Move.Retreat || IsDisengage(leader.actual) ||
+             (leader.actual == Move.Approach && follower.selected == Move.UseSkill && follower.approachRange > leader.approachRange));
+
         void MovePair(int first, ref Decision lead, ref Decision follow, Vector2 start, Vector2 otherStart, Vector2 toward, float distance)
         {
             var leadMove = lead.actual;
+            bool updatePursuit = ApproachAfter(follow, lead);
             ApplyMotion(first, ref lead, follow.actual, toward, otherStart, distance);
-            if (lead.actual == Move.Retreat && follow.actual == Move.Approach)
+            if (updatePursuit)
             {
                 var runner = State.seats[first];
                 start = new Vector2(runner.x,runner.z);
                 var delta = otherStart - start;
                 distance = delta.magnitude;
                 if (distance > 0) toward = delta / distance;
+                leadMove = Move.Wait; // The gap already includes all movement from the leader.
             }
             ApplyMotion(1-first, ref follow, leadMove, -toward, start, distance);
         }
@@ -226,13 +374,18 @@ namespace Pomapy
             var b = State.seats[1];
             var startA = new Vector2(a.x, a.z);
             var startB = new Vector2(b.x, b.z);
+            var previousStepA = new Vector2(a.stepX, a.stepZ);
+            var previousStepB = new Vector2(b.stepX, b.stepZ);
             var delta = startB - startA;
             // Round sub-millimetre floating noise at threshold boundaries.
-            float distance = Mathf.Round(delta.magnitude * 10000) / 10000;
+            float distance = CombatDistance(delta);
             var direction = delta.sqrMagnitude == 0 ? Vector2.right : delta.normalized;
             var da = Decide(0, distance);
             var db = Decide(1, distance);
-            if (db.actual == Move.Retreat && da.actual == Move.Approach)
+            // Keep the last observed movement even after the first seat takes its new step.
+            da.previousEnemyStep = previousStepB;
+            db.previousEnemyStep = previousStepA;
+            if (ApproachAfter(da, db))
                 MovePair(1, ref db, ref da, startB, startA, -direction, distance);
             else
                 MovePair(0, ref da, ref db, startA, startB, direction, distance);
@@ -243,8 +396,8 @@ namespace Pomapy
             b.closing = Vector2.Distance(new Vector2(b.x,b.z),startA) < distance - .001f;
             ApplyAction(0, da, distance, after);
             ApplyAction(1, db, distance, after);
-            if (da.actual == Move.UseSkill) Cast(0, startA, startB);
-            if (db.actual == Move.UseSkill) Cast(1, startB, startA);
+            if (da.actual == Move.UseSkill) Cast(0, startA, da.castPoint);
+            if (db.actual == Move.UseSkill) Cast(1, startB, db.castPoint);
             bool hitA = ResolveStrike(0,da.actual,direction);
             bool hitB = ResolveStrike(1,db.actual,-direction);
             // Read both triggers before either impact updates the counterattack window.
@@ -295,7 +448,7 @@ namespace Pomapy
             seat.windupUntil = -1;
             var enemy = State.seats[1-p];
             var offset = new Vector2(enemy.x-seat.x,enemy.z-seat.z);
-            bool hit = offset.magnitude <= Builds[p].range + .00001f && (offset.sqrMagnitude < .000001f ||
+            bool hit = CombatDistance(offset) <= Builds[p].range + .00001f && (offset.sqrMagnitude < .000001f ||
                 Vector2.Dot(new Vector2(seat.aimX,seat.aimZ),offset.normalized) >= Mathf.Cos(AimHalfAngle*Mathf.Deg2Rad));
             if (!hit)
             {
@@ -362,6 +515,8 @@ namespace Pomapy
                 amount = reduced;
             }
             int damage = Math.Min(target.hp, amount);
+            memory[p].damageDealt += damage;
+            memory[1-p].damageTaken += damage;
             target.lastDamageTaken = target.lastImpactTick == tick ? target.lastDamageTaken + damage : damage;
             target.hp -= damage;
             target.lastImpactTick = tick;
@@ -381,12 +536,21 @@ namespace Pomapy
         {
             var s = State.seats[p];
             s.actualMove = d.actual;
+            if (d.actual == Move.UseSkill) memory[p].casts++;
             s.selected = d.selected == Move.UseSkill ? SkillBuilds.ActionLabel(s.skill) : Strategy.Label(d.selected);
+            if (d.selected == Move.GoTo) s.selected = d.intent.waypoint.Description;
+            else if (d.selected == Move.UseSkill && d.intent?.offsetAim != null) s.selected += " · " + d.intent.TargetLabel;
+            else if (d.intent != null && d.intent.orbitDegrees > 0)
+            {
+                double progress = d.intent.orbitDegrees - d.intent.RemainingOrbit(memory[p].orbitLeftDegrees);
+                s.selected += $" · 선회 {Math.Max(0, progress):0.#}/{d.intent.orbitDegrees:0.#}도";
+            }
+            if (d.intent?.avoidEnemyFire == true) s.selected += " · 불장판 우회";
             s.action = d.actual == Move.UseSkill ? SkillBuilds.ActionLabel(s.skill) : Strategy.Label(d.actual);
             s.rule = d.rule;
             if (d.actual == Move.BasicAttack)
                 s.nextAttack = State.combatTick + Builds[p].interval;
-            Record("Decision", p, new { s.hp, distance, distanceAfter = after, s.stage, s.stageReason, hitsDealt = memory[p].hits, hitsTaken = memory[p].taken, stageTicks = State.combatTick - memory[p].entered, rule = d.rule, selected = d.selected.ToString(), actual = d.actual.ToString() });
+            Record("Decision", p, new { s.hp, distance, distanceAfter = after, s.stage, s.stageReason, hitsDealt = memory[p].hits, hitsTaken = memory[p].taken, stageTicks = State.combatTick - memory[p].entered, rule = d.rule, selected = d.selected.ToString(), actual = d.actual.ToString(), intent = s.selected });
         }
     }
 }

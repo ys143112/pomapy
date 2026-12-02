@@ -4,6 +4,9 @@ using UnityEngine;
 namespace Pomapy
 {
     public enum SkillBuild { Basic, Flame, Tide, Lightning, Pyromancer, FireField, Frost, Grove, Knight }
+    public enum SkillTarget { Enemy, Lead, Self, Between, EnemyLeft, EnemyRight }
+    public enum AimAnchor { Self, Enemy, Between }
+    public enum AimDirection { TowardEnemy, AwayFromEnemy, Left, Right, EnemyTravel, EnemyTravelBack }
 
     public static class SkillBuilds
     {
@@ -21,9 +24,33 @@ namespace Pomapy
         public static bool Active(SkillBuild build) => build == SkillBuild.Pyromancer || build == SkillBuild.FireField ||
             build == SkillBuild.Frost || build == SkillBuild.Grove || build == SkillBuild.Knight;
         public static bool Projectile(SkillBuild build) => build == SkillBuild.Pyromancer || build == SkillBuild.Frost;
+        public static bool SupportsOffsetTarget(SkillBuild build) => build == SkillBuild.FireField || Projectile(build);
+        public static double MaxAimOffset => 2 * BattleSimulation.CourtRadius;
+        public static SkillTarget DefaultTarget(SkillBuild build) =>
+            Range(build) > 0 ? SkillTarget.Enemy : SkillTarget.Self;
+
+        public static SkillTarget[] SupportedTargets(SkillBuild build)
+        {
+            if (build == SkillBuild.FireField) return new[] {
+                SkillTarget.Enemy, SkillTarget.Lead, SkillTarget.Self, SkillTarget.Between, SkillTarget.EnemyLeft, SkillTarget.EnemyRight
+            };
+            if (Projectile(build)) return new[] { SkillTarget.Enemy, SkillTarget.Lead };
+            if (Active(build)) return new[] { SkillTarget.Self };
+            return Array.Empty<SkillTarget>();
+        }
+
+        public static string TargetLabel(SkillTarget target) => target switch {
+            SkillTarget.Enemy => "상대 현재 위치", SkillTarget.Lead => "상대 예상 진로",
+            SkillTarget.Self => "내 위치", SkillTarget.Between => "나와 상대 사이의 중간 지점",
+            SkillTarget.EnemyLeft => "내가 상대를 바라볼 때 상대 왼쪽 옆", SkillTarget.EnemyRight => "내가 상대를 바라볼 때 상대 오른쪽 옆",
+            _ => throw new ArgumentOutOfRangeException(nameof(target))
+        };
         public static float Range(SkillBuild build) => build switch {
             SkillBuild.Pyromancer => 5, SkillBuild.FireField => 4.5f, SkillBuild.Frost => 5.5f, _ => 0
         };
+        // For a midpoint cast, the enemy can be twice as far away as the placement point.
+        public static float MaxEnemyDistance(SkillBuild build, SkillTarget target) =>
+            build == SkillBuild.FireField && target == SkillTarget.Between ? Range(build) * 2f : Range(build);
         public static bool InRange(SkillBuild build, double distance) =>
             Active(build) && (Range(build) == 0 || distance <= Range(build) + .00001);
         public static int Cooldown(SkillBuild build) => build switch {
@@ -45,7 +72,7 @@ namespace Pomapy
             SkillBuild.Tide => $"피격 후 2초 안에 반격 적중 시 HP {TideHeal} 회복.",
             SkillBuild.Lightning => $"{ChargeDistance}m 이동 후 적중 시 다음 공격이 0.36초 빨라집니다.",
             SkillBuild.Pyromancer => $"화염탄 적중 시 피해 {FireImpact}. 이어서 화상이 {BurnDamage}씩 {BurnPulses}회 적용됩니다.",
-            SkillBuild.FireField => $"적 위치에 반경 {FieldRadius}m 불장판. 안에 있는 적에게 {FieldDamage}씩 최대 {ZonePulses}회.",
+            SkillBuild.FireField => $"지정 위치에 반경 {FieldRadius}m 불장판. 안에 있는 적에게 {FieldDamage}씩 최대 {ZonePulses}회.",
             SkillBuild.Frost => $"서리창 적중 시 피해 {FrostDamage}. 2.4초간 적 이동 속도 35% 감소.",
             SkillBuild.Grove => $"발밑에 반경 {GroveRadius}m 치유 지대. 안에 머무르면 HP {GroveHeal}씩 최대 {ZonePulses}회 회복.",
             SkillBuild.Knight => $"2초간 받는 피해 60% 감소. 첫 방어 후 3초 내 다음 검격 피해 +{CounterBonus}.",
@@ -62,10 +89,10 @@ namespace Pomapy
             SkillBuild.Flame => "붙어서 방향을 고정하고 예고 공격해",
             SkillBuild.Tide => "가만히 기다리다가 한 대 맞으면 반격해",
             SkillBuild.Lightning => "상대를 왼쪽으로 돌다가 충전되면 붙어서 때려",
-            SkillBuild.Pyromancer => "4m를 유지하며 화염탄을 던져",
-            SkillBuild.FireField => "오는 길에 불장판을 깔고 오른쪽으로 돌아",
+            SkillBuild.Pyromancer => "상대가 움직이는 방향으로 2m 앞에 화염탄을 던져. 안 닿으면 적 불장판을 피해 사거리까지 접근해",
+            SkillBuild.FireField => "우리 사이에 불장판을 깔고, 다시 쓸 때까지 오른쪽 뒤로 빠져",
             SkillBuild.Frost => "서리창을 던지고 재사용을 기다리는 동안 거리를 벌려",
-            SkillBuild.Grove => "붙어서 싸우고 체력이 70% 아래면 치유 지대를 깔고 그 안에서 싸워",
+            SkillBuild.Grove => "체력이 70% 아래면 치유 지대를 깔아. 지대가 남아 있으면 안으로 돌아가서 기다리고, 그 밖에는 붙어서 싸워",
             SkillBuild.Knight => "다가오는 적이 2m 안에 들어오면 방패를 들고 붙어서 검으로 반격해",
             _ => "붙어서 공격해"
         };

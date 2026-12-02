@@ -116,7 +116,10 @@ namespace Pomapy
             bool moving = step.sqrMagnitude > 0 && !finished;
             // Every path, including orbiting and wall-following, faces its actual displacement.
             Vector3 facing = moving ? step.normalized : winding || strikeAge < 16 ? aim : toward;
-            if (!moving && SkillBuilds.Projectile(seat.skill) && tick - seat.lastSkillTick < 12)
+            int castAge = tick - seat.lastSkillTick;
+            bool aimingCast = (SkillBuilds.Projectile(seat.skill) && castAge < 12) ||
+                (seat.skill == SkillBuild.FireField && castAge < SkillBuilds.PlantTicks);
+            if (!moving && seat.lastSkillTick >= 0 && castAge >= 0 && aimingCast)
             {
                 var castAim = new Vector3(seat.job.toX-seat.job.fromX, 0, seat.job.toZ-seat.job.fromZ);
                 if (castAim.sqrMagnitude > 0) facing = castAim.normalized;
@@ -147,7 +150,7 @@ namespace Pomapy
                 clip = Jump;
                 phase = stride;
                 float spring = Mathf.Sin(Mathf.PI * stride);
-                bool fleeing = seat.actualMove == Move.Retreat;
+                bool fleeing = seat.actualMove is Move.Retreat or Move.DisengageLeft or Move.DisengageRight;
                 lift = spring * (fleeing ? .07f : .045f);
                 pitch = (fleeing ? 12f : 7f) * spring;
             }

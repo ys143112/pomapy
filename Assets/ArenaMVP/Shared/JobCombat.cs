@@ -16,21 +16,62 @@ namespace Pomapy
     {
         bool InsideGuard(Seat s) => State.combatTick < s.job.guardUntil;
 
+        bool ZoneActive(Seat caster, SkillBuild kind)
+        {
+            return caster.skill == kind && caster.lastSkillTick >= 0 &&
+                State.combatTick - caster.lastSkillTick < SkillBuilds.ZoneDuration;
+        }
+
         bool InsideZone(Seat caster, Seat subject, SkillBuild kind)
         {
-            if (caster.skill != kind || caster.lastSkillTick < 0) return false;
-            int age = State.combatTick - caster.lastSkillTick;
+            if (!ZoneActive(caster, kind)) return false;
             float radius = kind == SkillBuild.FireField ? SkillBuilds.FieldRadius : SkillBuilds.GroveRadius;
-            return age < SkillBuilds.ZoneDuration && (new Vector2(subject.x - caster.job.toX,
+            return (new Vector2(subject.x - caster.job.toX,
                 subject.z - caster.job.toZ)).sqrMagnitude <= radius * radius;
         }
 
-        void Cast(int p, Vector2 from, Vector2 enemy)
+        static int FlightTicks(float distance) =>
+            Math.Max(1, Mathf.CeilToInt(distance * Hz / SkillBuilds.BoltSpeed));
+
+        static Vector2 CastPoint(SkillBuild skill, SkillTarget aim, Vector2 from, Vector2 enemy, Vector2 previousEnemyStep)
+        {
+            if (aim == SkillTarget.Self) return from;
+            if (aim == SkillTarget.Enemy) return enemy;
+
+            float range = SkillBuilds.Range(skill);
+            Vector2 WithinReach(Vector2 point) =>
+                from + Vector2.ClampMagnitude(InsideCourt(point) - from, range);
+            Vector2 Lead(int ticks) => WithinReach(enemy + previousEnemyStep * ticks);
+            if (skill == SkillBuild.FireField)
+            {
+                if (aim == SkillTarget.Between) return WithinReach((from + enemy) * .5f);
+                if (aim == SkillTarget.EnemyLeft || aim == SkillTarget.EnemyRight)
+                {
+                    // Same caster-relative left as strafe. Coincident fighters have no lateral axis.
+                    var toward = (enemy - from).normalized;
+                    var left = new Vector2(-toward.y, toward.x);
+                    float offset = aim == SkillTarget.EnemyLeft ? SkillBuilds.FieldRadius : -SkillBuilds.FieldRadius;
+                    return WithinReach(enemy + left * offset);
+                }
+                return Lead(SkillBuilds.ZoneDelay);
+            }
+
+            // Find the earliest predicted position reachable after the throw. Both the search
+            // horizon and the final point are bounded by this projectile's actual cast range.
+            int maxFlight = FlightTicks(range);
+            for (int flight = 1; flight < maxFlight; flight++)
+            {
+                var point = Lead(SkillBuilds.ThrowTicks + flight);
+                if (FlightTicks(Vector2.Distance(from, point)) <= flight) return point;
+            }
+            return Lead(SkillBuilds.ThrowTicks + maxFlight);
+        }
+
+        void Cast(int p, Vector2 from, Vector2 target)
         {
             var s = State.seats[p];
             var job = s.job;
             int tick = State.combatTick;
-            var target = SkillBuilds.Range(s.skill) == 0 ? from : enemy;
             job.fromX = from.x;
             job.fromZ = from.y;
             job.toX = target.x;
@@ -43,7 +84,7 @@ namespace Pomapy
             if (SkillBuilds.Projectile(s.skill))
             {
                 job.castUntil = tick + SkillBuilds.ThrowTicks;
-                job.flightTicks = Math.Max(1, Mathf.CeilToInt(Vector2.Distance(from, target) * Hz / SkillBuilds.BoltSpeed));
+                job.flightTicks = FlightTicks(Vector2.Distance(from, target));
                 job.endFlight = -1;
             }
             if (s.skill == SkillBuild.Knight) job.guardUntil = tick + SkillBuilds.GuardTicks;

@@ -9,7 +9,12 @@ using UnityEngine;
 
 namespace Pomapy
 {
-    public enum Move { Wait, Approach, BasicAttack, Retreat, StrafeLeft, StrafeRight, AimedStrike, UseSkill }
+    public enum Move
+    {
+        Wait, Approach, BasicAttack, Retreat, StrafeLeft, StrafeRight, AimedStrike, UseSkill,
+        DisengageLeft, DisengageRight, AdvanceLeft, AdvanceRight, Intercept, MoveToCenter,
+        ExitEnemyField, ReturnToGrove, EvadeProjectile, GoTo
+    }
 
     public sealed partial class Strategy
     {
@@ -67,13 +72,40 @@ namespace Pomapy
             { Move.BasicAttack, ("기본 공격", "사거리 안에서 쿨다운이 끝났을 때 한 번 공격") },
             { Move.Retreat, ("후퇴", "상대 반대 방향으로 뛰어 거리 벌리기") },
             { Move.StrafeLeft, ("왼쪽 측면 이동", "상대를 향한 선의 왼쪽으로 돌아 달린다. 열린 공간에서는 정지한 상대를 중심으로 현재 거리에서 시계 방향으로 선회한다") },
-            { Move.StrafeRight, ("오른쪽 측면 이동", "상대를 향한 선의 오른쪽으로 돌아 달린다. 열린 공간에서는 정지한 상대를 중심으로 현재 거리에서 반시계 방향으로 선회한다") }
+            { Move.StrafeRight, ("오른쪽 측면 이동", "상대를 향한 선의 오른쪽으로 돌아 달린다. 열린 공간에서는 정지한 상대를 중심으로 현재 거리에서 반시계 방향으로 선회한다") },
+            { Move.DisengageLeft, ("왼쪽 이탈", "왼쪽으로 비스듬히 물러나며 상대와 거리를 벌린다") },
+            { Move.DisengageRight, ("오른쪽 이탈", "오른쪽으로 비스듬히 물러나며 상대와 거리를 벌린다") },
+            { Move.AdvanceLeft, ("왼쪽으로 파고들기", "상대에게 왼쪽 대각선으로 접근해 사거리에서 멈춘다") },
+            { Move.AdvanceRight, ("오른쪽으로 파고들기", "상대에게 오른쪽 대각선으로 접근해 사거리에서 멈춘다") },
+            { Move.Intercept, ("앞길 차단", "직전 이동으로 추정한 상대의 앞길을 향해 달린다. 정지한 상대에게는 사거리까지 접근한다") },
+            { Move.MoveToCenter, ("중앙으로 이동", "경기장 중앙으로 달려 도착하면 기다린다") },
+            { Move.ExitEnemyField, ("적 불장판 벗어나기", "현재 밟고 있는 적 불장판 바깥으로 달린다. 이미 밖이면 기다린다") },
+            { Move.ReturnToGrove, ("내 치유 지대로 복귀", "내 활성 치유 지대에 다시 들어간다. 이미 안이거나 지대가 사라졌으면 기다린다") },
+            { Move.EvadeProjectile, ("투사체 경로 피하기", "공개된 적 투사체 경로에서 옆으로 비킨다. 경로 밖이면 기다리며 회피 성공은 이동 속도와 남은 시간에 달렸다") },
+            { Move.GoTo, ("이동", "goTo 객체로 지정한 지점까지 일반 속도로 이동한다. 목적지와 정지 거리는 작전이 정한다") }
         };
 
         public static string Label(Move move) => actions[move].label;
 
-        internal static bool Permitted(Move move, FighterBuild build) =>
-            move == Move.UseSkill ? SkillBuilds.Active(build.skill) : move == Move.Wait || Array.IndexOf(build.allowed, move.ToString()) >= 0;
+        internal static bool Permitted(Move move, FighterBuild build)
+        {
+            if (move == Move.UseSkill) return SkillBuilds.Active(build.skill);
+            if (move == Move.Wait) return true;
+            if (move is Move.DisengageLeft or Move.DisengageRight or Move.AdvanceLeft or Move.AdvanceRight)
+            {
+                var side = move is Move.DisengageLeft or Move.AdvanceLeft ? Move.StrafeLeft : Move.StrafeRight;
+                var radial = move is Move.AdvanceLeft or Move.AdvanceRight ? Move.Approach : Move.Retreat;
+                return Permitted(radial, build) && Permitted(side, build);
+            }
+            if (move == Move.ReturnToGrove && build.skill != SkillBuild.Grove) return false;
+            if (move is Move.Intercept or Move.MoveToCenter or Move.ExitEnemyField or Move.ReturnToGrove or Move.EvadeProjectile or Move.GoTo)
+                return Permitted(Move.Approach, build) && Permitted(Move.Retreat, build) &&
+                    Permitted(Move.StrafeLeft, build) && Permitted(Move.StrafeRight, build);
+            return Array.IndexOf(build.allowed, move.ToString()) >= 0;
+        }
+
+        internal static bool ClosesToRange(Move move) =>
+            move is Move.Approach or Move.AdvanceLeft or Move.AdvanceRight or Move.Intercept;
 
         public static Dictionary<string,string> AvailableActions(FighterBuild build) =>
             actions.Where(pair => Permitted(pair.Key, build)).ToDictionary(pair => pair.Key.ToString(), pair => pair.Value.meaning);
@@ -118,7 +150,9 @@ namespace Pomapy
                     "마지막 행에만 기본 행동이 한 번 필요합니다.");
                 var action = row["do"];
                 string id = action.Type == JTokenType.String ? (string)action : "";
-                Require(Enum.TryParse(id, out Move move) && move.ToString() == id && actions.ContainsKey(move) && move != Move.AimedStrike && move != Move.UseSkill && Permitted(move, build), "사용할 수 없는 행동입니다.");
+                Require(Enum.TryParse(id, out Move move) && move.ToString() == id &&
+                    (move is Move.Wait or Move.Approach or Move.BasicAttack or Move.Retreat or Move.StrafeLeft or Move.StrafeRight) &&
+                    Permitted(move, build), "사용할 수 없는 행동입니다.");
                 var rule = new Rule { action = move, conditions = all.Select(ParseCondition).ToArray() };
                 strategy.rules.Add(rule);
                 lines.Add((all.Count == 0 ? "그 밖에는" : string.Join(" · ", rule.conditions.Select(c => c.ToString()))) + " → " + Label(rule.action));
