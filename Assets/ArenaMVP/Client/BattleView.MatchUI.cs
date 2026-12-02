@@ -14,6 +14,8 @@ namespace Pomapy
             separation = Label(distance,"Metres",0,0,142,32,15,Paper);
             separation.alignment = TextAnchor.MiddleCenter;
             DamageLabels();
+            if (root.MySeat is 0 or 1)
+                BuildChat(32, 492, true, root.MySeat);
             for (int p = 0; p < 2; p++)
             {
                 if (!root.Local && p != root.MySeat) continue;
@@ -34,6 +36,8 @@ namespace Pomapy
         {
             var s = root.State;
             bool initial = s.phase == Phase.InitialInput;
+            if (!initial && root.MySeat is 0 or 1)
+                BuildChat(32, 547, false, root.MySeat);
             var band = Plate(screen,"Phase",32,133,1216,53);
             Icon(band,initial ? Symbol.Quill : Symbol.Pause,18,13,26,Gold);
             Label(band,"Heading",56,4,257,43,24,Paper,initial ? "첫 작전 작성" : "전투 일시정지",true);
