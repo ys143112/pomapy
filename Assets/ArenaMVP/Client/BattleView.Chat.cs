@@ -1,5 +1,8 @@
 using System.Text;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.UI;
 
 namespace Pomapy
@@ -11,7 +14,28 @@ namespace Pomapy
         InputField chatInput;
         string chatMatch;
         int chatLastSequence;
+        int chatFocusFrame = -1;
         double chatNextSend;
+
+        void OnEnable() => InputSystem.onAfterUpdate += FocusChatOnEnter;
+
+        void OnDisable() => InputSystem.onAfterUpdate -= FocusChatOnEnter;
+
+        void FocusChatOnEnter()
+        {
+            if (InputState.currentUpdateType != InputUpdateType.Dynamic || !chatInput || !chatInput.isActiveAndEnabled ||
+                chatInput.isFocused || root.State?.phase != Phase.Fighting || root.Connected != 2) return;
+
+            var keyboard = Keyboard.current;
+            var eventSystem = EventSystem.current;
+            if (keyboard == null || !eventSystem ||
+                (!keyboard.enterKey.wasPressedThisFrame && !keyboard.numpadEnterKey.wasPressedThisFrame)) return;
+
+            // Claim keyboard focus before the UI module submits the previously selected button.
+            chatFocusFrame = Time.frameCount;
+            eventSystem.SetSelectedGameObject(chatInput.gameObject);
+            chatInput.ActivateInputField();
+        }
 
         void ClearChatView()
         {
@@ -93,7 +117,8 @@ namespace Pomapy
         void SendChat(int player)
         {
             var state = root.State;
-            if (state == null || state.phase is not (Phase.Fighting or Phase.Editing) || state.matchId != chatMatch ||
+            if (Time.frameCount == chatFocusFrame || state == null ||
+                state.phase is not (Phase.Fighting or Phase.Editing) || state.matchId != chatMatch ||
                 root.Connected != 2 || root.MySeat != player || !chatInput) return;
             var message = chatInput.text.Trim();
             double now = Time.realtimeSinceStartupAsDouble;
