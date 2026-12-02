@@ -162,8 +162,9 @@ namespace Pomapy
             }
             if (d.actual == Move.UseSkill)
             {
-                var target = intent?.target ?? SkillBuilds.DefaultTarget(s.skill);
-                d.castPoint = intent?.offsetAim?.Point(position, observation.enemyPosition, observation.previousEnemyStep) ??
+                var skill = intent?.skillWhenReady ?? intent;
+                var target = skill?.target ?? SkillBuilds.DefaultTarget(s.skill);
+                d.castPoint = skill?.offsetAim?.Point(position, observation.enemyPosition, observation.previousEnemyStep) ??
                     CastPoint(s.skill, target, position, observation.enemyPosition, observation.previousEnemyStep);
             }
             if (d.actual == Move.GoTo)
@@ -317,7 +318,7 @@ namespace Pomapy
             Vector2 end;
             float speedScale = State.combatTick < s.job.slowUntil ? SkillBuilds.FrostSpeed : 1f;
             float maxStep = b.moveSpeed * speedScale / Hz;
-            if (d.intent != null && d.intent.band && d.actual != Move.Wait && d.actual != Move.BasicAttack)
+            if (d.intent != null && d.intent.band && (d.actual is Move.Approach or Move.Retreat || IsStrafe(d.actual)))
             {
                 // Share one speed budget between radius correction and orbiting.
                 float error = distance - Mathf.Clamp(distance,d.intent.min,d.intent.max);

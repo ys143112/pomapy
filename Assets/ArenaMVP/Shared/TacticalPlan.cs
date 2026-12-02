@@ -179,6 +179,7 @@ namespace Pomapy
         {
             public Waypoint waypoint;
             public MovementUtility utility;
+            public Intent skillWhenReady;
             public Move move;
             public bool band, strike;
             public bool avoidEnemyFire;
@@ -233,6 +234,8 @@ namespace Pomapy
 
             public string PreviewFor(FighterBuild build)
             {
+                if (skillWhenReady != null)
+                    return $"{Description} · 준비되고 닿을 때만 {SkillBuilds.ActionLabel(build.skill)} ({skillWhenReady.TargetLabel}) · 시전 불가 또는 종료 후 {Description} 계속";
                 bool skill = move == Move.UseSkill;
                 string action = skill ? SkillBuilds.ActionLabel(build.skill) : Description;
                 if (!configuredAttack) return action;
@@ -264,6 +267,9 @@ namespace Pomapy
         {
             approachRange = flexible?.approachRange ?? build.range;
             aimApproach = null;
+            if (intent?.skillWhenReady != null && selected is not (Move.EvadeProjectile or Move.ExitEnemyField) &&
+                ResolveMove(intent.skillWhenReady, Move.UseSkill, build, observation, out _, out _) == Move.UseSkill)
+                return Move.UseSkill;
             Move actual = selected;
             if (selected is Move.BasicAttack or Move.AimedStrike or Move.UseSkill)
             {
@@ -557,12 +563,27 @@ namespace Pomapy
                 {
                     var row = rules[j];
                     bool hasStrike = row is JObject obj && obj["strike"] != null;
-                    if (hasStrike) Fields(row,"all","do","strike"); else Fields(row,"all","do");
+                    bool hasSkill = row is JObject skillRow && skillRow["skillWhenReady"] != null;
+                    if (hasSkill) Fields(row,"all","do","skillWhenReady");
+                    else if (hasStrike) Fields(row,"all","do","strike");
+                    else Fields(row,"all","do");
                     var all = Guards(row["all"],true,build);
                     Require((all.Length == 0) == (j == rules.Count - 1), "단계 마지막에만 기본 행동이 한 번 필요합니다.");
                     var intent = ParseIntent(row["do"], build);
                     Require(intent.move != Move.UseSkill || skillPolicy == SkillPolicy.Explicit,
                         "스킬 시전 규칙을 직접 지정할 때는 Explicit 스킬 사용 방식을 선택하세요.");
+                    if (hasSkill)
+                    {
+                        Require(skillPolicy == SkillPolicy.Explicit && SkillBuilds.Active(build.skill) &&
+                            !intent.configuredAttack && intent.utility?.AllowsBasicAttack != true &&
+                            (fallbackMoves.Contains(intent.move) || intent.waypoint != null),
+                            "기회 시전은 Explicit 정책으로 이동 또는 대기와 함께 지정하세요.");
+                        Require(row["skillWhenReady"] is JObject cast && cast.Properties().All(field => field.Name == "target"),
+                            "기회 시전 설정에는 조준 지점만 지정할 수 있습니다.");
+                        var attack = (JObject)row["skillWhenReady"].DeepClone();
+                        attack["action"] = "UseSkill";
+                        intent.skillWhenReady = ParseAttack(attack, build);
+                    }
                     if (hasStrike)
                     {
                         Require(row["strike"].Type == JTokenType.Boolean, "공격 우선 여부를 확인하세요.");
@@ -580,7 +601,7 @@ namespace Pomapy
                     goal.slot == DefaultPositionSlot ? "기본 자리로 돌아가려면 저장할 단계에 remember:true를 지정하세요."
                         : $"‘{goal.slot}’ 자리를 기억하도록 지정한 단계가 없습니다.");
             if (hasSkillPolicy && skillPolicy == SkillPolicy.Explicit && SkillBuilds.Active(build.skill))
-                Require(plan.stages.Any(stage => stage.rules.Any(rule => rule.intent.move == Move.UseSkill)),
+                Require(plan.stages.Any(stage => stage.rules.Any(rule => rule.intent.move == Move.UseSkill || rule.intent.skillWhenReady != null)),
                     "조건부 스킬 사용에는 스킬을 시전하는 규칙이 필요합니다. 전혀 쓰지 않으면 Disabled를 선택하세요.");
             plan.Preview = string.Join("\n",preview);
             return plan;
@@ -614,10 +635,11 @@ namespace Pomapy
             if (actual == Move.GoTo && !intent.waypoint.NextDestination(o, memory).HasValue) actual = Move.Wait;
             string action = actual == Move.UseSkill ? SkillBuilds.ActionLabel(build.skill) : Label(actual);
             if (actual == Move.GoTo) action = intent.waypoint.Description;
-            if (actual == Move.UseSkill && intent.configuredAttack) action += " · " + intent.TargetLabel;
-            if (actual == Move.UseSkill && intent.offsetAim != null)
+            var skill = intent.skillWhenReady ?? intent;
+            if (actual == Move.UseSkill && skill.configuredAttack) action += " · " + skill.TargetLabel;
+            if (actual == Move.UseSkill && skill.offsetAim != null)
             {
-                var point = intent.offsetAim.Point(o.position, o.enemyPosition, o.previousEnemyStep);
+                var point = skill.offsetAim.Point(o.position, o.enemyPosition, o.previousEnemyStep);
                 action += $" (실제 조준 X {point.x:0.##}, Z {point.y:0.##}, 내 위치에서 {Vector2.Distance(o.position, point):0.##}m)";
             }
             if (aimApproach.HasValue) action += " (조준점이 닿는 자리까지)";

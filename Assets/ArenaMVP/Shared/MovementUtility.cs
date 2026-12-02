@@ -46,6 +46,8 @@ namespace Pomapy
                 this.preferredDistance = preferredDistance;
             }
 
+            public bool AllowsBasicAttack => Array.IndexOf(candidates, MovementCandidate.BasicAttack) >= 0;
+
             public string Description => "상황 판단 · " + (style switch {
                 MovementStyle.Aggressive => "공격 지향",
                 MovementStyle.Cautious => "안전 지향",
