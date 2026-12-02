@@ -126,3 +126,6 @@ InitTestScene*.unity*
 /Assets/Polygonal Particles.meta
 /Assets/SimpleNaturePack/
 /Assets/SimpleNaturePack.meta
+
+# Server API keys (ServerSettings) - never commit
+pomapy-server.json
