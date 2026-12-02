@@ -276,6 +276,9 @@ namespace Pomapy
         Edge[] interrupts;
         public bool HasStages => stages != null;
 
+        internal enum SkillPolicy { Explicit, Auto, Disabled }
+        internal SkillPolicy ActiveSkillPolicy { get; private set; } = SkillPolicy.Explicit;
+
         static bool IsNumber(JToken t) => t != null && (t.Type == JTokenType.Float || t.Type == JTokenType.Integer);
         static string Describe(Guard[] all) => all.Length == 0 ? "그 밖에는" : string.Join(" · ", all.Select(g => g.ToString()));
         static Guard[] Guards(JToken token, bool allowEmpty, FighterBuild build)
@@ -469,7 +472,15 @@ namespace Pomapy
 
         static Strategy ParsePlan(JObject root, FighterBuild build)
         {
-            Fields(root,"version","global","stages");
+            bool hasSkillPolicy = root["skillPolicy"] != null;
+            if (hasSkillPolicy) Fields(root,"version","global","stages","skillPolicy");
+            else Fields(root,"version","global","stages");
+            // Older plans cannot express a prohibition separately from omission.
+            // Keep running only their authored actions until a new plan is interpreted.
+            var skillPolicy = hasSkillPolicy
+                ? ParseChoice<SkillPolicy>(root["skillPolicy"], "스킬 사용 방식은 Auto, Explicit, Disabled 중 하나여야 합니다.")
+                : SkillPolicy.Explicit;
+            Require(skillPolicy != SkillPolicy.Auto || SkillBuilds.Active(build.skill), "자동 시전은 액티브 스킬 빌드에서만 사용할 수 있습니다.");
             var rows = root["stages"] as JArray;
             Require(rows != null && rows.Count >= 1 && rows.Count <= 8, "작전은 1~8단계입니다.");
             var names = new List<string>();
@@ -485,6 +496,7 @@ namespace Pomapy
                 names.Add(name);
             }
             var plan = new Strategy { Json = root.ToString(Formatting.None), interrupts = ParseEdges(root["global"], names,build), stages = new Stage[rows.Count] };
+            plan.ActiveSkillPolicy = skillPolicy;
             var preview = new List<string>();
             foreach (var edge in plan.interrupts) preview.Add($"최우선 · {edge.why} → {names[edge.next]}");
             for (int i = 0; i < rows.Count; i++)
@@ -506,6 +518,8 @@ namespace Pomapy
                     var all = Guards(row["all"],true,build);
                     Require((all.Length == 0) == (j == rules.Count - 1), "단계 마지막에만 기본 행동이 한 번 필요합니다.");
                     var intent = ParseIntent(row["do"], build);
+                    Require(intent.move != Move.UseSkill || skillPolicy == SkillPolicy.Explicit,
+                        "스킬 시전 규칙을 직접 지정할 때는 Explicit 스킬 사용 방식을 선택하세요.");
                     if (hasStrike)
                     {
                         Require(row["strike"].Type == JTokenType.Boolean, "공격 우선 여부를 확인하세요.");
