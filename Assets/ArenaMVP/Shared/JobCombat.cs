@@ -67,7 +67,33 @@ namespace Pomapy
             return Lead(SkillBuilds.ThrowTicks + maxFlight);
         }
 
-        void Cast(int p, Vector2 from, Vector2 target)
+        // A ready, useful cast wins over the rule-selected action for this tick.
+        // If the cast is ineligible, the caller continues the original action.
+        static bool TryChooseAutomaticSkill(Seat self, Strategy.Observation view, Move ruleAction, out Vector2 target)
+        {
+            target = view.position;
+            if (!view.skillReady || ruleAction is Move.EvadeProjectile or Move.ExitEnemyField) return false;
+            switch (self.skill)
+            {
+                case SkillBuild.Pyromancer:
+                case SkillBuild.Frost:
+                    if (!view.inSkillRange) return false;
+                    target = CastPoint(self.skill, SkillTarget.Lead, view.position, view.enemyPosition, view.previousEnemyStep);
+                    return true;
+                case SkillBuild.FireField:
+                    if (!view.inSkillRange) return false;
+                    target = InsideCourt(view.enemyPosition + view.previousEnemyStep * SkillBuilds.ZoneDelay);
+                    return SkillBuilds.InRange(self.skill, Vector2.Distance(view.position, target));
+                case SkillBuild.Grove:
+                    return self.maxHp - self.hp >= SkillBuilds.GroveHeal;
+                case SkillBuild.Knight:
+                    return view.enemyInMeleeRange || (view.projectileInFlight && view.projectileOnCourse);
+                default:
+                    return false;
+            }
+        }
+
+        void Cast(int p, Vector2 from, Vector2 target, bool automatic)
         {
             var s = State.seats[p];
             var job = s.job;
@@ -88,7 +114,7 @@ namespace Pomapy
                 job.endFlight = -1;
             }
             if (s.skill == SkillBuild.Knight) job.guardUntil = tick + SkillBuilds.GuardTicks;
-            Record("SkillCast", p, new { build = s.skill.ToString(), job.fromX, job.fromZ, job.toX, job.toZ, job.nextCast });
+            Record("SkillCast", p, new { build = s.skill.ToString(), job.fromX, job.fromZ, job.toX, job.toZ, job.nextCast, automatic });
         }
 
         void AdvanceJobs(int p)

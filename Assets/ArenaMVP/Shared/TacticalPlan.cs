@@ -22,6 +22,8 @@ namespace Pomapy
             public readonly Dictionary<string,Vector2> savedPositions = new Dictionary<string,Vector2>(StringComparer.Ordinal);
             public Vector2 stageForward;
             public Waypoint lastWaypoint;
+            public MovementUtility lastUtility;
+            public MovementCandidate? previousUtilityCandidate;
             public string reason = "작전 시작";
             public void Enter(int next, int tick, double travelled, string why)
             {
@@ -31,6 +33,8 @@ namespace Pomapy
                 orbitLeftDegrees = 0;
                 stageStart = null;
                 lastWaypoint = null;
+                lastUtility = null;
+                previousUtilityCandidate = null;
                 hits = taken = 0;
                 casts = damageDealt = damageTaken = 0;
                 reason = why;
@@ -55,10 +59,12 @@ namespace Pomapy
             public Vector2 duelStart;
             public double hpRatio, enemyHpRatio, distance, centerDistance, wallDistance, travelled;
             public double attackCooldownSeconds, skillCooldownSeconds;
+            public int enemyHp;
+            public bool activeSkillsAllowed;
             public int tick;
             public bool recentHit, attackReady, enemyClosing, enemyWindingUp, skillReady, inSkillRange, inEnemyFire, inOwnGrove, counterReady, incomingBolt;
             public bool enemyRetreating, enemyInMeleeRange, enemyInOwnFire, ownGroveActive, enemyGuarding, recentMiss, recentDamage, projectileOnCourse;
-            public bool enemyMissedStrike, enemyMissedProjectile;
+            public bool enemyMissedStrike, enemyMissedProjectile, projectileInFlight;
             public bool incomingFrost, frostOnCourse;
             public bool InMeleeRange(FighterBuild build) => distance <= build.range + .00001f;
         }
@@ -170,6 +176,7 @@ namespace Pomapy
         internal sealed class Intent
         {
             public Waypoint waypoint;
+            public MovementUtility utility;
             public Move move;
             public bool band, strike;
             public bool avoidEnemyFire;
@@ -191,6 +198,25 @@ namespace Pomapy
                 return distance < min ? Move.Retreat : distance > max ? Move.Approach : Move.Wait;
             }
 
+            public Move SelectMove(FighterBuild build, Observation observation, Memory memory, out MovementDecision? flexible)
+            {
+                bool canAttack = observation.attackReady && observation.InMeleeRange(build);
+                flexible = null;
+                if (utility == null || (strike && canAttack))
+                {
+                    memory.lastUtility = null;
+                    memory.previousUtilityCandidate = null;
+                    return Choose(observation.distance, canAttack, memory.orbitLeftDegrees);
+                }
+
+                var previous = memory.lastUtility == utility ? memory.previousUtilityCandidate : null;
+                var choice = utility.Choose(build, observation, previous);
+                memory.lastUtility = utility;
+                memory.previousUtilityCandidate = choice.candidate;
+                flexible = choice;
+                return choice.move;
+            }
+
             // Range takes priority when both range and cooldown block the selected attack.
             public Move ResolveAttack(Move selected, bool inRange, bool ready)
             {
@@ -198,8 +224,8 @@ namespace Pomapy
                 return ready ? selected : onCooldown;
             }
 
-            public string Description => (band ? $"{min:0.##}~{max:0.##}m 유지" +
-                (move == Move.Wait ? "" : " + " + Label(move)) : waypoint?.Description ?? Label(move)) +
+            public string Description => (utility?.Description ?? (band ? $"{min:0.##}~{max:0.##}m 유지" +
+                (move == Move.Wait ? "" : " + " + Label(move)) : waypoint?.Description ?? Label(move))) +
                 (orbitDegrees > 0 ? $" · 이 단계에서 {orbitDegrees:0.###}도 돌면 정지" : "") +
                 (strike ? " · 사거리와 쿨다운 충족 시 기본 공격 우선" : "");
 
@@ -231,9 +257,10 @@ namespace Pomapy
 
         // Shared by the battle tick and the strategy reviewer's independent opening examples.
         // A caster closes only to casting range to start a skill. While it recharges, Approach uses melee range.
-        internal static Move ResolveMove(Intent intent, Move selected, FighterBuild build, Observation observation, out float approachRange, out Vector2? aimApproach)
+        internal static Move ResolveMove(Intent intent, Move selected, FighterBuild build, Observation observation,
+            out float approachRange, out Vector2? aimApproach, MovementDecision? flexible = null)
         {
-            approachRange = build.range;
+            approachRange = flexible?.approachRange ?? build.range;
             aimApproach = null;
             Move actual = selected;
             if (selected is Move.BasicAttack or Move.AimedStrike or Move.UseSkill)
@@ -275,6 +302,9 @@ namespace Pomapy
         Stage[] stages;
         Edge[] interrupts;
         public bool HasStages => stages != null;
+
+        internal enum SkillPolicy { Explicit, Auto, Disabled }
+        internal SkillPolicy ActiveSkillPolicy { get; private set; } = SkillPolicy.Explicit;
 
         static bool IsNumber(JToken t) => t != null && (t.Type == JTokenType.Float || t.Type == JTokenType.Integer);
         static string Describe(Guard[] all) => all.Length == 0 ? "그 밖에는" : string.Join(" · ", all.Select(g => g.ToString()));
@@ -382,6 +412,11 @@ namespace Pomapy
         static Intent ParseIntent(JToken token, FighterBuild build)
         {
             if (token is not JObject spec) return ParseCoreIntent(token, build);
+            if (spec["utility"] != null)
+            {
+                Fields(spec, "utility");
+                return new Intent { move = Move.Wait, utility = ParseMovementUtility(spec["utility"], build) };
+            }
             var body = (JObject)spec.DeepClone();
             var avoid = body["avoid"];
             var degrees = body["degrees"];
@@ -469,7 +504,15 @@ namespace Pomapy
 
         static Strategy ParsePlan(JObject root, FighterBuild build)
         {
-            Fields(root,"version","global","stages");
+            bool hasSkillPolicy = root["skillPolicy"] != null;
+            if (hasSkillPolicy) Fields(root,"version","global","stages","skillPolicy");
+            else Fields(root,"version","global","stages");
+            // Older plans cannot express a prohibition separately from omission.
+            // Keep running only their authored actions until a new plan is interpreted.
+            var skillPolicy = hasSkillPolicy
+                ? ParseChoice<SkillPolicy>(root["skillPolicy"], "스킬 사용 방식은 Auto, Explicit, Disabled 중 하나여야 합니다.")
+                : SkillPolicy.Explicit;
+            Require(skillPolicy != SkillPolicy.Auto || SkillBuilds.Active(build.skill), "자동 시전은 액티브 스킬 빌드에서만 사용할 수 있습니다.");
             var rows = root["stages"] as JArray;
             Require(rows != null && rows.Count >= 1 && rows.Count <= 8, "작전은 1~8단계입니다.");
             var names = new List<string>();
@@ -485,7 +528,16 @@ namespace Pomapy
                 names.Add(name);
             }
             var plan = new Strategy { Json = root.ToString(Formatting.None), interrupts = ParseEdges(root["global"], names,build), stages = new Stage[rows.Count] };
+            plan.ActiveSkillPolicy = skillPolicy;
             var preview = new List<string>();
+            if (hasSkillPolicy && SkillBuilds.Active(build.skill))
+            {
+                preview.Add(skillPolicy switch {
+                    SkillPolicy.Auto => "액티브 스킬 · 준비되고 상황이 맞으면 자동 사용. 투척·설치 중에는 잠시 멈춤",
+                    SkillPolicy.Disabled => "액티브 스킬 · 사용 안 함",
+                    _ => "액티브 스킬 · 아래 조건에서만 사용"
+                });
+            }
             foreach (var edge in plan.interrupts) preview.Add($"최우선 · {edge.why} → {names[edge.next]}");
             for (int i = 0; i < rows.Count; i++)
             {
@@ -506,6 +558,8 @@ namespace Pomapy
                     var all = Guards(row["all"],true,build);
                     Require((all.Length == 0) == (j == rules.Count - 1), "단계 마지막에만 기본 행동이 한 번 필요합니다.");
                     var intent = ParseIntent(row["do"], build);
+                    Require(intent.move != Move.UseSkill || skillPolicy == SkillPolicy.Explicit,
+                        "스킬 시전 규칙을 직접 지정할 때는 Explicit 스킬 사용 방식을 선택하세요.");
                     if (hasStrike)
                     {
                         Require(row["strike"].Type == JTokenType.Boolean, "공격 우선 여부를 확인하세요.");
@@ -522,6 +576,9 @@ namespace Pomapy
                 Require(plan.stages.Any(stage => stage.rememberSlot == goal.slot),
                     goal.slot == DefaultPositionSlot ? "기본 자리로 돌아가려면 저장할 단계에 remember:true를 지정하세요."
                         : $"‘{goal.slot}’ 자리를 기억하도록 지정한 단계가 없습니다.");
+            if (hasSkillPolicy && skillPolicy == SkillPolicy.Explicit && SkillBuilds.Active(build.skill))
+                Require(plan.stages.Any(stage => stage.rules.Any(rule => rule.intent.move == Move.UseSkill)),
+                    "조건부 스킬 사용에는 스킬을 시전하는 규칙이 필요합니다. 전혀 쓰지 않으면 Disabled를 선택하세요.");
             plan.Preview = string.Join("\n",preview);
             return plan;
         }
@@ -537,7 +594,8 @@ namespace Pomapy
                 duelStart = new Vector2(-3, 0),
                 hpRatio = hp, enemyHpRatio = 1, distance = distance, centerDistance = centerDistance,
                 wallDistance = Math.Max(0, BattleSimulation.CourtHalfDepth * (1 - centerDistance / BattleSimulation.CourtRadius)),
-                enemyInMeleeRange = distance <= build.range + .00001f, attackReady = attackReady, skillReady = skillReady,
+                enemyHp = build.maxHp, enemyInMeleeRange = distance <= build.range + .00001f,
+                attackReady = attackReady, skillReady = skillReady,
                 attackCooldownSeconds = attackReady ? 0 : Math.Max(1, build.interval / 2) / (double)MatchController.Hz,
                 skillCooldownSeconds = SkillBuilds.Active(build.skill) ? (skillReady ? 0 : SkillBuilds.Cooldown(build.skill) / (2d * MatchController.Hz)) : double.NaN,
                 inSkillRange = SkillBuilds.InRange(build.skill,distance)
@@ -546,9 +604,10 @@ namespace Pomapy
 
         string ExampleDecision(FighterBuild build, Observation o, Memory memory)
         {
+            o.activeSkillsAllowed = ActiveSkillPolicy != SkillPolicy.Disabled;
             var intent = Evaluate(o, memory, out var name, out _);
-            var selected = intent.Choose(o.distance, o.attackReady && o.InMeleeRange(build), memory.orbitLeftDegrees);
-            var actual = ResolveMove(intent, selected, build, o, out float approachRange, out var aimApproach);
+            var selected = intent.SelectMove(build, o, memory, out var flexible);
+            var actual = ResolveMove(intent, selected, build, o, out float approachRange, out var aimApproach, flexible);
             if (actual == Move.GoTo && !intent.waypoint.NextDestination(o, memory).HasValue) actual = Move.Wait;
             string action = actual == Move.UseSkill ? SkillBuilds.ActionLabel(build.skill) : Label(actual);
             if (actual == Move.GoTo) action = intent.waypoint.Description;
@@ -560,6 +619,7 @@ namespace Pomapy
             }
             if (aimApproach.HasValue) action += " (조준점이 닿는 자리까지)";
             else if (ClosesToRange(actual) && intent.configuredAttack) action += $" (상대와 {approachRange:0.##}m까지)";
+            if (flexible.HasValue) action += " · 상황 판단 · " + flexible.Value.Label;
             if (intent.band && (actual == Move.StrafeLeft || actual == Move.StrafeRight)) action += " + " + intent.Description;
             if (intent.orbitDegrees > 0 && !intent.band && actual == intent.move) action += $" (목표 {intent.orbitDegrees:0.###}도)";
             if (intent.avoidEnemyFire && actual != Move.Wait && actual != Move.UseSkill && actual != Move.BasicAttack && actual != Move.AimedStrike)
