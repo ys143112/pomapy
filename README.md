@@ -44,7 +44,11 @@
 
 동물 선택이 포함된 클라이언트와 전용 서버는 같은 소스로 빌드한다. 이전 전략 v2 배포본은 `Builds/V2/Pomapy-Client-Windows-x64.zip`과 `Builds/V2/Pomapy-Server-Windows-x64.zip`이다. 각각 압축을 풀면 아래 경로가 생긴다.
 
-1. 서버 PC에 빌드의 **Server 폴더 전체**를 둔다. 서버 프로세스가 읽을 수 있는 환경 변수에 Google Gemini API 키를 `GEMINI_API_KEY`로 설정한다. 기본 모델은 `gemini-3.5-flash-lite`다. 같은 API의 다른 모델은 서버에서 `POMAPY_MODEL`로 지정할 수 있다.
+1. 서버 PC에 빌드의 **Server 폴더 전체**를 둔다. `PomapyServer.exe` 옆에 `pomapy-server.json`을 만들고 Google Gemini API 키를 넣는다. 다른 위치의 파일은 `-serverSettings <경로>`로 지정한다. 파일 대신 환경 변수 `GEMINI_API_KEY`도 쓸 수 있으며, 둘 다 있으면 파일 값이 우선한다. 기본 모델은 `gemini-3.5-flash-lite`이고 `POMAPY_MODEL`로 바꿀 수 있다. 이 파일은 서버 PC에만 두고 빌드 압축본·Git에 넣지 않는다. 서버 계정만 읽을 수 있게 권한을 제한한다.
+
+   ```json
+   { "GEMINI_API_KEY": "발급받은 키", "POMAPY_MODEL": "gemini-3.5-flash-lite" }
+   ```
 2. 서버 PC의 PowerShell에서 아래 명령으로 전용 서버를 시작한다. 기본 포트는 TCP 7777이다. 플레이어 PC에서 이 포트에 접속할 수 있어야 한다.
 
    ```powershell
@@ -211,7 +215,7 @@ Gemini는 입력·수정 시점에 문장을 최대 8단계의 작전으로 해�
 
 ## 에디터와 빌드
 
-Unity **6000.3.29f1**, URP **17.3.0**. 첫 씬은 `Assets/ArenaMVP/Scenes/Arena_MVP.unity`다. 씬을 열고 Play하면 한 화면의 A/B 패널에서 에디터가 직접 Gemini를 호출한다. Windows 에디터는 **작전 해석**을 누를 때마다 Windows 사용자 환경 변수 `GEMINI_API_KEY`를 다시 읽는다. 사용자 변수가 비어 있으면 에디터 프로세스의 값을 사용한다.
+Unity **6000.3.29f1**, URP **17.3.0**. 첫 씬은 `Assets/ArenaMVP/Scenes/Arena_MVP.unity`다. 씬을 열고 Play하면 한 화면의 A/B 패널에서 에디터가 직접 Gemini를 호출한다. API 키는 Unity 메뉴 **Pomapy → Server Settings**에서 입력한다. 값은 `UserSettings/PomapyServer.json`에 저장되며 Git과 빌드에 포함되지 않는다. 비워 두면 Windows 사용자 환경 변수 `GEMINI_API_KEY`, 그다음 에디터 프로세스의 값을 사용한다. **작전 해석**을 누를 때마다 다시 읽으므로 에디터를 재시작할 필요가 없다.
 
 Unity 메뉴의 **Pomapy → Build Windows Client**와 **Build Windows Dedicated Server**가 각각 `Builds/Client/Pomapy.exe`, `Builds/Server/PomapyServer.exe`를 만든다. 전용 서버 빌드는 해당 에디터의 **Windows Dedicated Server Build Support** 모듈을 사용한다. 게임 입력은 uGUI와 Input System UI 모듈을 사용하고 Windows 한글 IME를 위해 Player의 Active Input Handling은 Both다.
 

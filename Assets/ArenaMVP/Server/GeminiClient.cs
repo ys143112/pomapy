@@ -16,10 +16,10 @@ namespace Pomapy
         IEnumerator Generate(string system, string input, float deadline, Func<bool> cancelled, Action<string,string> finish);
     }
 
-    // Gemini adapter: API key from the server environment, 429/5xx retries, abort on cancel.
+    // Gemini adapter: API key from ServerSettings (settings file or environment), 429/5xx retries, abort on cancel.
     public sealed class GeminiClient : IModelClient
     {
-        public static string Model => Environment.GetEnvironmentVariable("POMAPY_MODEL") ?? "gemini-3.5-flash-lite";
+        public static string Model => ServerSettings.Get("POMAPY_MODEL") ?? "gemini-3.5-flash-lite";
         public const int AttemptsPerCall = 3;
 
         // Seconds to wait before retrying a failed call, or -1 when retrying will not help.
@@ -38,17 +38,14 @@ namespace Pomapy
 
         public IEnumerator Generate(string system, string input, float deadline, Func<bool> cancelled, Action<string,string> finish)
         {
-            // Hub and the editor can outlive changes to the Windows user environment.
-#if UNITY_EDITOR_WIN
-            var key = Environment.GetEnvironmentVariable("GEMINI_API_KEY", EnvironmentVariableTarget.User);
-            if (string.IsNullOrWhiteSpace(key))
-                key = Environment.GetEnvironmentVariable("GEMINI_API_KEY");
-#else
-            var key = Environment.GetEnvironmentVariable("GEMINI_API_KEY");
-#endif
-            if (string.IsNullOrWhiteSpace(key))
+            var key = ServerSettings.Get("GEMINI_API_KEY");
+            if (key == null)
             {
-                finish(null, "서버의 GEMINI_API_KEY 설정이 필요합니다.");
+#if UNITY_EDITOR
+                finish(null, "Gemini API 키가 없습니다. Unity 메뉴 Pomapy → Server Settings에서 입력하세요.");
+#else
+                finish(null, $"서버의 Gemini API 키가 없습니다. {ServerSettings.FileName} 또는 GEMINI_API_KEY를 설정하세요.");
+#endif
                 yield break;
             }
             var body = new {
