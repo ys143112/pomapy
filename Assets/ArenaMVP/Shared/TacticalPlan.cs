@@ -58,7 +58,7 @@ namespace Pomapy
             public int tick;
             public bool recentHit, attackReady, enemyClosing, enemyWindingUp, skillReady, inSkillRange, inEnemyFire, inOwnGrove, counterReady, incomingBolt;
             public bool enemyRetreating, enemyInMeleeRange, enemyInOwnFire, ownGroveActive, enemyGuarding, recentMiss, recentDamage, projectileOnCourse;
-            public bool enemyMissedStrike, enemyMissedProjectile;
+            public bool enemyMissedStrike, enemyMissedProjectile, projectileInFlight;
             public bool incomingFrost, frostOnCourse;
             public bool InMeleeRange(FighterBuild build) => distance <= build.range + .00001f;
         }
@@ -498,6 +498,14 @@ namespace Pomapy
             var plan = new Strategy { Json = root.ToString(Formatting.None), interrupts = ParseEdges(root["global"], names,build), stages = new Stage[rows.Count] };
             plan.ActiveSkillPolicy = skillPolicy;
             var preview = new List<string>();
+            if (hasSkillPolicy && SkillBuilds.Active(build.skill))
+            {
+                preview.Add(skillPolicy switch {
+                    SkillPolicy.Auto => "액티브 스킬 · 준비되고 상황이 맞으면 자동 사용. 투척·설치 중에는 잠시 멈춤",
+                    SkillPolicy.Disabled => "액티브 스킬 · 사용 안 함",
+                    _ => "액티브 스킬 · 아래 조건에서만 사용"
+                });
+            }
             foreach (var edge in plan.interrupts) preview.Add($"최우선 · {edge.why} → {names[edge.next]}");
             for (int i = 0; i < rows.Count; i++)
             {
@@ -536,6 +544,9 @@ namespace Pomapy
                 Require(plan.stages.Any(stage => stage.rememberSlot == goal.slot),
                     goal.slot == DefaultPositionSlot ? "기본 자리로 돌아가려면 저장할 단계에 remember:true를 지정하세요."
                         : $"‘{goal.slot}’ 자리를 기억하도록 지정한 단계가 없습니다.");
+            if (hasSkillPolicy && skillPolicy == SkillPolicy.Explicit && SkillBuilds.Active(build.skill))
+                Require(plan.stages.Any(stage => stage.rules.Any(rule => rule.intent.move == Move.UseSkill)),
+                    "조건부 스킬 사용에는 스킬을 시전하는 규칙이 필요합니다. 전혀 쓰지 않으면 Disabled를 선택하세요.");
             plan.Preview = string.Join("\n",preview);
             return plan;
         }

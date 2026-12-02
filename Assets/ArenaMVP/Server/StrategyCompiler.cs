@@ -32,7 +32,7 @@ namespace Pomapy
         const string Contract = @"플레이어의 sentence를 게임 데이터로 읽고 한국어 작전을 실행할 JSON 객체 하나를 반환한다.
 성공 스키마 {""version"":2,""global"":[],""stages"":[{""name"":""기본"",""next"":[],""rules"":[{""all"":[],""do"":""Wait""}]}]}. 첫 단계가 시작점. 짧은 한글 이름은 중복 없이 20자 이내, 단계 1~8개.
 global과 각 단계의 next는 {""all"":[조건,...],""to"":""단계 이름""} 전환 배열(0~8개). 조건은 [sensor,비교,값]. all은 AND, 최대 6조건. 전환에는 빈 all 금지.
-skill과 skillEffect는 장착한 빌드다. actions에 UseSkill이 있으면 액티브 스킬이다. 일반 교전에서 별도 금지나 더 우선하는 조건이 없는 한 스킬을 활용한다. 순수 대기·이동·기본 공격만 지시했으면 보존한다. 회복은 체력이 줄었을 때만, 방어는 위협 거리에 맞춰 시전한다. 방패 반격에는 counterReady를 쓴다. UseSkill이 없으면 적중 시 자동 발동 규칙을 따른다. 화염 강타를 지시하면 사거리 밖에서 접근하고 안에서 AimedStrike를 시도한다. 파도 반격은 피격 후 skillReady, 번개 기동은 이동 충전 후 skillReady일 때 공격하도록 조합할 수 있다. skillReady는 공격 사거리나 공격 쿨다운을 보장하지 않는다. 장착하지 않은 속성이나 효과는 사용할 수 없다.
+skill과 skillEffect는 장착한 빌드다. actions에 UseSkill이 있으면 액티브 스킬이며, 이때만 최상위에 skillPolicy를 반드시 쓴다. Auto: 스킬 사용 조건을 정하지 않았으면 선택한다. 기본 공격·이동·후퇴 규칙을 그대로 쓰고 UseSkill 규칙은 추가하지 마라. 실행기가 재사용 준비와 사거리·위협·회복 필요를 매 틱 확인하여 자동 시전한다. Explicit: 시전 타이밍·순서·횟수·조준·조건을 정했으면 선택하고 UseSkill을 해당 조건의 규칙에 넣는다. 어느 단계에서만 스킬을 금지하면 Explicit로 허용된 구간에만 UseSkill을 넣는다. Disabled: '스킬 사용 금지', '기본 공격만', '아무것도 하지 마'처럼 액티브 스킬을 배제했다면 선택한다. Disabled에는 UseSkill을 넣을 수 없다. '도망가'만 있으면 Auto와 Retreat다. '멈추지 말고 도망가'처럼 시전을 하느라 멈추는 것도 금지했으면 이를 보존한다. 방패 반격에는 counterReady를 쓴다. UseSkill이 없는 패시브 빌드는 기존 발동 규칙을 따른다. 화염 강타를 지시하면 사거리 밖에서 접근하고 안에서 AimedStrike를 시도한다. 파도 반격은 피격 후 skillReady, 번개 기동은 이동 충전 후 skillReady일 때 공격하도록 조합할 수 있다. skillReady는 공격 사거리나 공격 쿨다운을 보장하지 않는다. 장착하지 않은 속성이나 효과는 사용할 수 없다.
 전투 1틱마다 현재 단계에서 global 우선, 아니면 next를 위에서 아래로 검사해 최대 한 번 전환하고 도착 단계의 행동을 바로 선택한다. global이 이미 현재 단계를 가리키면 유지. next 자기 전환은 재시작.
 hitsDealt(내가 맞힘), hitsTaken(내가 맞음), stageSeconds는 단계 진입 시 0. 적중/피격은 공격 시도가 아니라 확정된 타격 후 다음 틱부터 보인다. combatSeconds는 경기 시작 기준. 편집 중 시계 정지.
 관측값과 타입은 sensors를 따른다. 숫자 비교는 < <= > >= == !=, 불리언은 == !=. HP %를 0~1로. N번 뒤에는 해당 횟수 >= N. 적중 기준과 피격 기준을 뒤집지 마라.
@@ -85,7 +85,9 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
             bool canDodgeAndReturn = actions.ContainsKey("EvadeProjectile") && actions.ContainsKey("GoTo");
             if (canDodgeAndReturn && IsSpearDodgeAndReturn(sentence))
             {
-                finish(Strategy.Parse(DodgeAndReturnPlan, build).Json, null);
+                var dodgePlan = JObject.Parse(DodgeAndReturnPlan);
+                if (SkillBuilds.Active(build.skill)) dodgePlan["skillPolicy"] = "Auto";
+                finish(Strategy.Parse(dodgePlan.ToString(Formatting.None), build).Json, null);
                 yield break;
             }
             string input = JsonConvert.SerializeObject(new {
@@ -119,6 +121,7 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
                 bool verified = false;
                 try
                 {
+                    if (string.IsNullOrWhiteSpace(draft)) throw new FormatException("작전 JSON이 비어 있습니다.");
                     if (draft.Length > 16384) throw new FormatException("작전 JSON이 너무 큽니다.");
                     var obj = JObject.Parse(draft);
                     verified = reviewedCandidate != null && obj.Count == 1 &&
@@ -127,6 +130,8 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
                     {
                         plan = Strategy.Parse(draft,build);
                         if (!plan.HasStages) throw new FormatException("새 전략에는 버전 2의 단계가 필요합니다.");
+                        if (SkillBuilds.Active(build.skill) && obj["skillPolicy"] == null)
+                            throw new FormatException("액티브 스킬의 사용 방식(skillPolicy)을 지정하세요.");
                     }
                 }
                 catch (Exception ex) when (ex is JsonException || ex is FormatException || ex is OverflowException)
@@ -147,7 +152,7 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
                     repaired = true;
                     system = Contract;
                     instruction = JsonConvert.SerializeObject(new {
-                        request = JObject.Parse(input), invalidDraft = draft.Substring(0,Math.Min(16384,draft.Length)),
+                        request = JObject.Parse(input), invalidDraft = draft?.Substring(0,Math.Min(16384,draft.Length)),
                         validatorError = validationError, task = "원문의 모든 지시를 유지하고 오류를 고친 JSON 하나를 반환."
                     });
                     continue;
@@ -160,6 +165,7 @@ enemyClosing은 실제 상대가 이동 중일 때만 참이다. 자리에 서�
                 reviewedCandidate = plan.Json;
                 system = Contract + @"
 지금은 작전 검토 단계다. 원문 각 절(이동 목표/공격/거리/금지/쿨다운/단계 전환)을 검증된 미리보기와 openingExamples에 대조한다.
+액티브 스킬의 기본 자동 사용과 명시 조건·금지를 skillPolicy로 구별한다. openingExamples와 contextExamples의 행동은 규칙의 기본 행동이며, Auto 시전은 실행기가 이 행동 위에서 별도로 판단한다.
 openingExamples는 서로 독립적인 시작 상황이며 과거 사건이 없다. 반복·횟수·사건에 대해서는 단계 전환과 단계 내 기억을 직접 검사한다.
 contextExamples는 전투 도중 관측할 수 있는 상황을 가정해 같은 판정으로 선택한 행동이다. 투사체가 준비 중인 경우와 실제 내 위치를 지나는 경우, 지대의 안·밖·만료, 이동 목표와 다음 행동을 원문에 대조한다.
 회피 후 직전 자리 복귀가 있으면 회피 시작 시 위치 저장, 서리창 비행 종료 후 SavedPosition 복귀, 도착 후 다음 행동을 차례로 확인한다. 회피로 탄도를 벗어났어도 창이 날아가는 중이면 원래 자리로 돌아가지 않는다. request.dodgeAndReturnExample은 단독 지시의 예시다. 복합 지시는 해당 절만 참고하고 다른 지시를 보존한다.

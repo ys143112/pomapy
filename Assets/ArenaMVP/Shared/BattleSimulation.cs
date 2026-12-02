@@ -72,6 +72,7 @@ namespace Pomapy
             public Vector2 orbitPivot;
             public Vector2? waypoint;
             public float waypointStopDistance;
+            public bool automaticSkill;
         }
 
         void StartStrategy(int p)
@@ -122,6 +123,7 @@ namespace Pomapy
                 inEnemyFire = InsideZone(enemy, s, SkillBuild.FireField),
                 enemyInOwnFire = InsideZone(s, enemy, SkillBuild.FireField),
                 incomingBolt = incomingBolt, projectileOnCourse = projectileOnCourse,
+                projectileInFlight = incomingBolt && tick >= enemy.lastSkillTick + SkillBuilds.ThrowTicks,
                 incomingFrost = enemy.skill == SkillBuild.Frost && incomingBolt,
                 frostOnCourse = enemy.skill == SkillBuild.Frost && projectileOnCourse,
                 inOwnGrove = InsideZone(s, s, SkillBuild.Grove), ownGroveActive = ZoneActive(s, SkillBuild.Grove),
@@ -132,13 +134,14 @@ namespace Pomapy
             Strategy.Intent intent = null;
             Move selected;
             int rule;
-            if (match.Active(p).HasStages)
+            var strategy = match.Active(p);
+            if (strategy.HasStages)
             {
-                intent = match.Active(p).Evaluate(observation,memory[p],out s.stage,out rule);
+                intent = strategy.Evaluate(observation,memory[p],out s.stage,out rule);
                 s.stageReason = memory[p].reason;
                 selected = intent.Choose(distance,canAttack,memory[p].orbitLeftDegrees);
             }
-            else selected = match.Active(p).Select(observation.hpRatio,distance,observation.recentHit,out rule,attackReady);
+            else selected = strategy.Select(observation.hpRatio,distance,observation.recentHit,out rule,attackReady);
             var d = new Decision {
                 selected = selected, rule = rule, intent = intent, orbitPivot = observation.enemyPosition
             };
@@ -146,6 +149,14 @@ namespace Pomapy
                 d.actual = Move.Wait;
             else
                 d.actual = Strategy.ResolveMove(intent, selected, b, observation, out d.approachRange, out d.aimApproach);
+            if (s.windupUntil < 0 && s.job.castUntil <= tick && strategy.ActiveSkillPolicy == Strategy.SkillPolicy.Auto &&
+                TryChooseAutomaticSkill(s, observation, d.actual, out var automaticTarget))
+            {
+                d.actual = Move.UseSkill;
+                d.castPoint = automaticTarget;
+                d.automaticSkill = true;
+                return d;
+            }
             if (d.actual == Move.UseSkill)
             {
                 var target = intent?.target ?? SkillBuilds.DefaultTarget(s.skill);
@@ -396,8 +407,8 @@ namespace Pomapy
             b.closing = Vector2.Distance(new Vector2(b.x,b.z),startA) < distance - .001f;
             ApplyAction(0, da, distance, after);
             ApplyAction(1, db, distance, after);
-            if (da.actual == Move.UseSkill) Cast(0, startA, da.castPoint);
-            if (db.actual == Move.UseSkill) Cast(1, startB, db.castPoint);
+            if (da.actual == Move.UseSkill) Cast(0, startA, da.castPoint, da.automaticSkill);
+            if (db.actual == Move.UseSkill) Cast(1, startB, db.castPoint, db.automaticSkill);
             bool hitA = ResolveStrike(0,da.actual,direction);
             bool hitB = ResolveStrike(1,db.actual,-direction);
             // Read both triggers before either impact updates the counterattack window.
@@ -547,6 +558,7 @@ namespace Pomapy
             }
             if (d.intent?.avoidEnemyFire == true) s.selected += " · 불장판 우회";
             s.action = d.actual == Move.UseSkill ? SkillBuilds.ActionLabel(s.skill) : Strategy.Label(d.actual);
+            if (d.automaticSkill) s.action += " · 자동";
             s.rule = d.rule;
             if (d.actual == Move.BasicAttack)
                 s.nextAttack = State.combatTick + Builds[p].interval;
