@@ -218,7 +218,7 @@ Unity **6000.3.29f1**, URP **17.3.0**. 첫 씬은 `Assets/ArenaMVP/Scenes/Arena_
 한 화면 경기는 A·B가 같이 보여 상대 작전 비공개나 각자 화면을 확인할 수 없다. Multiplayer Play Mode로 에디터 안에서 서버 1개와 플레이어 2명을 띄운다.
 
 1. 메뉴 **Pomapy → 테스트 모드 → 두 화면 · 서버 + 추가 에디터 2개**를 고른다.
-2. 처음 한 번만 **Window → Play Mode → Scenarios**에서 `+`로 시나리오를 만들고 Editor와 추가 Editor 인스턴스 2개를 켠 뒤 선택한다.
+2. 처음 한 번만 **Window → Multiplayer → Multiplayer Play Mode**에서 Player 2 · Player 3을 체크하고 Active가 될 때까지 기다린다 (첫 활성화는 몇 분). 역할(Client And Server) 표시는 그대로 둔다.
 3. Play를 누르면 메인 에디터는 TCP 7777 서버·관전 화면, 먼저 접속한 추가 에디터가 A, 다음이 B가 된다. 실제 서버와 같은 TCP 경로를 쓰고, API 키는 메인 에디터(서버)만 쓴다.
 4. 한 화면 경기와 PlayMode 자동 테스트는 **테스트 모드 → 한 화면**으로 되돌린 뒤 실행한다.
 

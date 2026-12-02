@@ -39,8 +39,8 @@ namespace Pomapy
 
 #if UNITY_EDITOR
         public const string TwoScreenTestKey = "Pomapy.TwoScreenTest";
-        // shortcut: recognises Multiplayer Play Mode's additional editors by their Library/VP project folder; switch to CurrentPlayer.IsMainEditor if that layout changes.
-        static bool AdditionalEditor => Application.dataPath.Replace('\\', '/').Contains("/Library/VP/");
+        // Multiplayer Play Mode's additional editors (Player 2, 3...). The project path does not show it: clones report the main Assets folder.
+        static bool AdditionalEditor => !Unity.Multiplayer.PlayMode.CurrentPlayer.IsMainEditor;
 
         // The additional editors can enter Play before the main editor listens, so retry for a while.
         IEnumerator JoinLocalServer()
