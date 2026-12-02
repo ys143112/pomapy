@@ -35,8 +35,8 @@ public class LiveTactics
     [UnityTest]
     public IEnumerator LiveCountersAndTimedRepeat()
     {
-        if (Environment.GetEnvironmentVariable("POMAPY_TEST_LIVE_GEMINI") != "1")
-            Assert.Ignore("실제 Gemini 검사는 POMAPY_TEST_LIVE_GEMINI=1로 활성화합니다.");
+        if (Environment.GetEnvironmentVariable("POMAPY_TEST_LIVE_JEV") != "1")
+            Assert.Ignore("실제 Jev 검사는 POMAPY_TEST_LIVE_JEV=1로 활성화합니다.");
         var build = new FighterBuild();
         foreach (bool reactToDamage in new[] {false,true})
         {
@@ -73,8 +73,8 @@ public class LiveTactics
     [UnityTest]
     public IEnumerator SideMovementCombinesWithOtherOrders()
     {
-        if (Environment.GetEnvironmentVariable("POMAPY_TEST_LIVE_GEMINI") != "1")
-            Assert.Ignore("실제 Gemini 검사는 POMAPY_TEST_LIVE_GEMINI=1로 활성화합니다.");
+        if (Environment.GetEnvironmentVariable("POMAPY_TEST_LIVE_JEV") != "1")
+            Assert.Ignore("실제 Jev 검사는 POMAPY_TEST_LIVE_JEV=1로 활성화합니다.");
         var build = new FighterBuild { name = "고양이", maxHp = 40 };
         string json=null, error=null;
         yield return StrategyCompiler.Interpret("상대를 중심으로 반지름 3미터 원을 시계 방향으로 돌아. 공격은 하지 마.",build,(j,e)=>{json=j;error=e;});
@@ -98,8 +98,8 @@ public class LiveTactics
     [UnityTest]
     public IEnumerator KoreanOrdersSelectExpectedActions()
     {
-        if (Environment.GetEnvironmentVariable("POMAPY_TEST_LIVE_GEMINI") != "1")
-            Assert.Ignore("실제 Gemini 회귀 검사는 POMAPY_TEST_LIVE_GEMINI=1로 활성화합니다.");
+        if (Environment.GetEnvironmentVariable("POMAPY_TEST_LIVE_JEV") != "1")
+            Assert.Ignore("실제 Jev 회귀 검사는 POMAPY_TEST_LIVE_JEV=1로 활성화합니다.");
         var build = new FighterBuild { name = "고양이", maxHp = 40 };
         string[] lines = { "도망가", "도망가면서 때려", "상대랑 3미터 간격을 유지해", "나한테 붙는 애만 때려. 쫓아가지는 마", "붙어서 싸우다가 내 체력이 30% 미만이면 3m까지 물러나", "상대가 멈춰 있어도 사거리 안이면 때려. 밖이면 가만히 기다려.", "상대 뒤로 순간이동해" };
         var expected = new [] {
@@ -116,13 +116,13 @@ public class LiveTactics
         {
             string json=null,error=null;
             yield return StrategyCompiler.Interpret(lines[i],build,(j,e)=>{json=j;error=e;});
-            if(error!=null) { misses.Add(lines[i]+": "+error); continue; }
             if(i==expected.Length)
             {
-                try { Strategy.Parse(json,build); misses.Add(lines[i]+": 지원 불가여야 함\n"+json); }
-                catch (FormatException) { TestContext.WriteLine(lines[i]+" → 지원 불가"); }
+                if (json != null || error == null || !error.Contains("순간이동"))
+                    misses.Add(lines[i]+": 거절된 구절이 필요함 · "+error);
                 continue;
             }
+            if(error!=null) { misses.Add(lines[i]+": "+error); continue; }
             var s=Strategy.Parse(json,build);
             var actual=new[]{
                 FirstDecision(s,1,5,false,enemyClosing:i==3),FirstDecision(s,1,1.4f,false,enemyClosing:i==3),
@@ -139,8 +139,8 @@ public class LiveTactics
     [UnityTest]
     public IEnumerator CancelledInterpretEndsWithoutCallback()
     {
-        if (Environment.GetEnvironmentVariable("POMAPY_TEST_LIVE_GEMINI") != "1")
-            Assert.Ignore("실제 Gemini 검사는 POMAPY_TEST_LIVE_GEMINI=1로 활성화합니다.");
+        if (Environment.GetEnvironmentVariable("POMAPY_TEST_LIVE_JEV") != "1")
+            Assert.Ignore("실제 Jev 검사는 POMAPY_TEST_LIVE_JEV=1로 활성화합니다.");
         bool cancel = false, called = false, ended = false;
         IEnumerator Run()
         {

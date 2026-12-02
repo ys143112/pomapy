@@ -1,93 +1,96 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using Pomapy;
 
-// The interpret pipeline (draft → validate → repair → review) with a fake model: no network, no key.
 public class StrategyPipelineTests
 {
-    const string Press = "{\"version\":2,\"global\":[],\"stages\":[{\"name\":\"교전\",\"next\":[],\"rules\":[{\"all\":[],\"do\":\"Approach\",\"strike\":true}]}]}";
-    const string Verified = "{\"verified\":true}";
-
-    sealed class FakeModel : IModelClient
+    sealed class FakeJev : IJevClient
     {
-        readonly Queue<(string json, string error)> replies;
-        public readonly List<string> systems = new List<string>();
-        public FakeModel(params (string, string)[] r) { replies = new Queue<(string, string)>(r); }
-        public IEnumerator Generate(string system, string input, float deadline, Func<bool> cancelled, Action<string,string> finish)
+        readonly Queue<Func<JObject,JObject>> replies;
+        public readonly List<float> deadlines = new List<float>();
+
+        public FakeJev(params Func<JObject,JObject>[] replies) =>
+            this.replies = new Queue<Func<JObject,JObject>>(replies);
+
+        public IEnumerator Ask(JObject state, JObject questions, float deadline, Func<bool> cancelled, Action<JObject,string> finish)
         {
-            systems.Add(system);
+            deadlines.Add(deadline);
             yield return null;
-            var (json, error) = replies.Dequeue();
-            finish(json, error);
+            finish(replies.Dequeue()(questions), null);
         }
     }
 
-    // Unity runs nested IEnumerators for coroutines; do the same here.
-    static void Run(IEnumerator job)
+    static JObject Choice(string value, double confidence = 1) =>
+        new JObject { ["type"] = "choice", ["choice"] = value, ["confidence"] = confidence };
+
+    static (string json, string error, int callbacks) Interpret(string text, FakeJev client, Func<bool> cancelled = null)
     {
+        string json = null, error = null;
+        int callbacks = 0;
         var stack = new Stack<IEnumerator>();
-        stack.Push(job);
-        for (int guard = 0; stack.Count > 0; guard++)
+        stack.Push(StrategyCompiler.Interpret(text, new FighterBuild(), (j,e) => { json = j; error = e; callbacks++; }, cancelled, client));
+        while (stack.Count > 0)
         {
-            Assert.Less(guard, 1000, "끝나지 않음");
             var top = stack.Peek();
             if (!top.MoveNext()) stack.Pop();
             else if (top.Current is IEnumerator nested) stack.Push(nested);
         }
+        return (json, error, callbacks);
     }
 
-    static (string json, string error, int calls) Interpret(FakeModel model, Func<bool> cancelled = null)
+    [TestCase("두 번 맞히면 후퇴", "hitsDealt", "ApproachStrike")]
+    [TestCase("두 번 맞으면 후퇴", "hitsTaken", "Wait")]
+    public void CountAndSubjectArePreserved(string text, string sensor, string normal)
     {
-        string json = null, error = null; int calls = 0;
-        Run(StrategyCompiler.Interpret("붙어서 공격해", new FighterBuild(), (j, e) => { json = j; error = e; calls++; }, cancelled, model));
-        return (json, error, calls);
+        var client = new FakeJev(q =>
+        {
+            var choices = (JObject)q["enterGuard"]["criteria"];
+            var threshold = choices.Properties().Single(p => p.Name.StartsWith(sensor + "_") && p.Value.ToString().Contains("두 번"));
+            return new JObject { ["shape"] = Choice("sequence"), ["normal"] = Choice(normal), ["changed"] = Choice("Retreat"),
+                ["enterGuard"] = Choice(threshold.Name), ["enterComparison"] = Choice("ge") };
+        }, q => new JObject { ["coverage"] = Choice("ok") });
+        var result = Interpret(text, client);
+        Assert.IsNull(result.error);
+        var stages = JObject.Parse(result.json)["stages"];
+        var guard = stages[0]["next"][0]["all"][0];
+        Assert.AreEqual(sensor, (string)guard[0]);
+        Assert.AreEqual(">=", (string)guard[1]);
+        Assert.AreEqual(2, (double)guard[2]);
+        Assert.AreEqual("Retreat", (string)stages[1]["rules"][0]["do"]);
+        Assert.AreEqual(2, client.deadlines.Count);
+        Assert.AreEqual(client.deadlines[0], client.deadlines[1]);
     }
 
-    [Test] public void ValidDraftThenVerifiedReturnsDraft()
+    [TestCase("Teleport", 1)]
+    [TestCase("Wait", .2)]
+    public void UnofferedOrUncertainActionCannotBeConfirmed(string action, double confidence)
     {
-        var model = new FakeModel((Press, null), (Verified, null));
-        var r = Interpret(model);
-        Assert.IsNull(r.error);
-        Assert.AreEqual(Strategy.Parse(Press, new FighterBuild()).Json, r.json);
-        Assert.AreEqual(2, model.systems.Count);
-        StringAssert.Contains("검토 단계", model.systems[1]);
+        var client = new FakeJev(q => new JObject { ["shape"] = Choice("single"), ["normal"] = Choice(action, confidence) });
+        var result = Interpret("기다려", client);
+        Assert.IsNull(result.json);
+        StringAssert.Contains("기다려", result.error);
+        Assert.AreEqual(1, result.callbacks);
     }
 
-    [Test] public void InvalidDraftIsRepairedOnce()
+    [Test] public void MissingClauseInReviewRejectsEntireDraft()
     {
-        var model = new FakeModel(("{\"version\":2,\"stages\":[]}", null), (Press, null), (Verified, null));
-        var r = Interpret(model);
-        Assert.IsNull(r.error);
-        Assert.AreEqual(3, model.systems.Count);
+        var client = new FakeJev(q => new JObject { ["shape"] = Choice("single"), ["normal"] = Choice("Wait") },
+            q => new JObject { ["coverage"] = Choice("part1") });
+        var result = Interpret("기다려, 그리고 순간이동해", client);
+        Assert.IsNull(result.json);
+        StringAssert.Contains("그리고 순간이동해", result.error);
     }
 
-    [Test] public void SecondInvalidDraftFails()
+    [Test] public void LateAnswerAfterCancellationCannotPublishADraft()
     {
-        var model = new FakeModel(("not json", null), ("{}", null));
-        var r = Interpret(model);
-        Assert.IsNull(r.json);
-        StringAssert.StartsWith("작전 검증 실패", r.error);
-    }
-
-    [Test] public void ModelErrorIsReported()
-    {
-        var r = Interpret(new FakeModel((null, "모델 요청 한도를 넘었습니다.")));
-        Assert.AreEqual("모델 요청 한도를 넘었습니다.", r.error);
-        Assert.AreEqual(1, r.calls);
-    }
-
-    [Test] public void UnsupportedAnswerIsPassedThrough()
-    {
-        const string unsupported = "{\"unsupported\":\"순간이동은 할 수 없습니다.\"}";
-        var r = Interpret(new FakeModel((unsupported, null)));
-        Assert.AreEqual(unsupported, r.json);
-    }
-
-    [Test] public void CancelledInterpretNeverCallsBack()
-    {
-        var r = Interpret(new FakeModel((Press, null)), () => true);
-        Assert.AreEqual(0, r.calls);
+        bool cancel = false;
+        var client = new FakeJev(q => { cancel = true; return new JObject(); });
+        var result = Interpret("기다려", client, () => cancel);
+        Assert.AreEqual(0, result.callbacks);
+        Assert.AreEqual(1, client.deadlines.Count);
     }
 }
