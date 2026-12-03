@@ -43,8 +43,13 @@ namespace Pomapy
 
 #if UNITY_EDITOR
         public const string TwoScreenTestKey = "Pomapy.TwoScreenTest";
-        // shortcut: recognises Multiplayer Play Mode's additional editors by their Library/VP project folder; switch to CurrentPlayer.IsMainEditor if that layout changes.
-        static bool AdditionalEditor => Application.dataPath.Replace('\\', '/').Contains("/Library/VP/");
+        // Multiplayer Play Mode's additional editors (Player 2, 3...). The project path does not show it: clones report the main Assets folder.
+        static bool AdditionalEditor => !Unity.Multiplayer.PlayMode.CurrentPlayer.IsMainEditor;
+
+        // A script reload during Play drops the listener field but not its socket, which then holds the port until the editor quits.
+        void OnEnable() => UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += ReleasePort;
+        void OnDisable() => UnityEditor.AssemblyReloadEvents.beforeAssemblyReload -= ReleasePort;
+        void ReleasePort() { listener?.Dispose(); listener = null; }
 
         // The additional editors can enter Play before the main editor listens, so retry for a while.
         IEnumerator JoinLocalServer()
@@ -81,15 +86,23 @@ namespace Pomapy
             catch (Exception e) { listener?.Dispose(); listener = null; Debug.LogError(e.Message); Application.Quit(1); }
 #elif UNITY_EDITOR
             if (Option("-connect") != null) Connect(Option("-connect"), Port);
-            else if (UnityEditor.EditorPrefs.GetBool(TwoScreenTestKey, false))
+            // Command-line test runs (unity test, CI) always use one screen, whatever this PC's test mode is.
+            else if (!Application.isBatchMode && UnityEditor.EditorPrefs.GetBool(TwoScreenTestKey, false))
             {
                 // Two-screen test (Pomapy → 테스트 모드): the main editor serves and watches, Multiplayer Play Mode's additional editors join as A and B.
                 if (AdditionalEditor) StartCoroutine(JoinLocalServer());
                 else
                 {
                     server = NewServer(local: false);
-                    listener = new TcpSeatListener(Port, server);
-                    Debug.Log("Pomapy 두 화면 테스트 · 서버 TCP " + Port + " · 추가 에디터 2개가 A·B로 접속합니다.");
+                    try
+                    {
+                        listener = new TcpSeatListener(Port, server);
+                        Debug.Log("Pomapy 두 화면 테스트 · 서버 TCP " + Port + " · 추가 에디터 2개가 A·B로 접속합니다.");
+                    }
+                    catch (System.Net.Sockets.SocketException)
+                    {
+                        Debug.LogError($"Pomapy 두 화면 테스트 · 포트 {Port}을 이미 다른 곳이 쓰고 있어 서버를 열지 못했습니다. 다른 Play·서버를 멈추고, 그래도 안 되면 메인 에디터를 다시 여세요.");
+                    }
                 }
             }
             else
