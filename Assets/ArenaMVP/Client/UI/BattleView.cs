@@ -44,7 +44,8 @@ namespace Pomapy
             public ScrollRect scroll;
         }
 
-        [SerializeField] Texture2D portraitSheet, abilitySheet, clearingArt;
+        [SerializeField] Texture2D abilitySheet;
+        Texture2D portraitSheet, clearingArt;
         string addressError;
         void Awake()
         {
@@ -65,6 +66,13 @@ namespace Pomapy
             shell.anchorMin = shell.anchorMax = new Vector2(.5f,.5f);
             shell.pivot = new Vector2(.5f,.5f);
             shell.anchoredPosition = Vector2.zero;
+            portraitSheet = Resources.Load<Texture2D>("PomapyCaptures/Animal Portraits");
+            clearingArt = Resources.Load<Texture2D>("PomapyCaptures/Creekside Duel");
+            foreach (var portrait in portraits)
+            {
+                portrait.texture = portraitSheet;
+                portrait.enabled = portraitSheet != null;
+            }
             fighterArtwork.SetAsLastSibling();
             fighterArtwork.gameObject.SetActive(false);
             for (int p = 0; p < emblems.Length; p++)

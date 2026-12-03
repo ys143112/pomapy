@@ -70,8 +70,8 @@ public class TacticalPlanTests
     [TestCase(1)]
     public void PursuerAndRunnerUseTheirOwnMovementSpeed(int pursuer)
     {
-        var dog = UnityEditor.AssetDatabase.LoadAssetAtPath<FighterDefinition>("Assets/ArenaMVP/Data/Dog.asset").build;
-        var cat = UnityEditor.AssetDatabase.LoadAssetAtPath<FighterDefinition>("Assets/ArenaMVP/Data/Cat.asset").build;
+        var dog = UnityEditor.AssetDatabase.LoadAssetAtPath<FighterDefinition>("Assets/ArenaMVP/Data/Characters/Dog.asset").build;
+        var cat = UnityEditor.AssetDatabase.LoadAssetAtPath<FighterDefinition>("Assets/ArenaMVP/Data/Characters/Cat.asset").build;
         var match = new MatchController(dog,cat);
         int runner = 1 - pursuer;
         Draft(match,runner,Single("'Retreat'"));

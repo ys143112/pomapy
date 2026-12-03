@@ -11,10 +11,21 @@
 | 확인할 내용 | 진입점 |
 |---|---|
 | 첫 씬과 전용 서버·클라이언트 빌드 | [Arena_MVP.unity](Assets/ArenaMVP/Scenes/Arena_MVP.unity), [ArenaBuild.cs](Assets/ArenaMVP/Editor/ArenaBuild.cs) |
-| 접속·명령·상태 전송 | [MatchRoot.cs](Assets/ArenaMVP/Scripts/MatchRoot.cs), [ArenaWire.cs](Assets/ArenaMVP/Scripts/ArenaWire.cs). 서버가 양측 좌석과 명령을 확인하고 TCP로 경기 상태를 보낸다. |
-| 자연어에서 실행 가능한 작전으로 | [StrategyCompiler.cs](Assets/ArenaMVP/Scripts/StrategyCompiler.cs), [Strategy.cs](Assets/ArenaMVP/Scripts/Strategy.cs), [TacticalPlan.cs](Assets/ArenaMVP/Scripts/TacticalPlan.cs). 해석 결과를 검증한 뒤 확정된 작전만 적용한다. |
-| 전투 판정과 빌드 | [MatchController.cs](Assets/ArenaMVP/Scripts/MatchController.cs)의 `Step()`, [JobCombat.cs](Assets/ArenaMVP/Scripts/JobCombat.cs), [SkillBuilds.cs](Assets/ArenaMVP/Scripts/SkillBuilds.cs), [동물 데이터](Assets/ArenaMVP/Data). |
-| 체력·동작·3D 연출 | [BattleView.cs](Assets/ArenaMVP/Scripts/BattleView.cs), [AnimalBattlePose.cs](Assets/ArenaMVP/Scripts/AnimalBattlePose.cs), [BattleEffects.cs](Assets/ArenaMVP/Scripts/BattleEffects.cs). 클라이언트는 서버가 보낸 상태를 화면에 그린다. |
+| 접속·명령·상태 전송 | [MatchRoot.cs](Assets/ArenaMVP/Client/MatchRoot.cs), [ArenaWire.cs](Assets/ArenaMVP/Shared/ArenaWire.cs). 서버가 양측 좌석과 명령을 확인하고 TCP로 경기 상태를 보낸다. |
+| 자연어에서 실행 가능한 작전으로 | [StrategyCompiler.cs](Assets/ArenaMVP/Server/Strategy/StrategyCompiler.cs), [Strategy.cs](Assets/ArenaMVP/Shared/Strategy.cs), [TacticalPlan.cs](Assets/ArenaMVP/Shared/TacticalPlan.cs). 해석 결과를 검증한 뒤 확정된 작전만 적용한다. |
+| 전투 판정과 빌드 | [MatchController.cs](Assets/ArenaMVP/Shared/MatchController.cs)의 `Step()`, [JobCombat.cs](Assets/ArenaMVP/Shared/JobCombat.cs), [SkillBuilds.cs](Assets/ArenaMVP/Shared/SkillBuilds.cs), [동물 데이터](Assets/ArenaMVP/Data/Characters). |
+| 체력·동작·3D 연출 | [BattleView.cs](Assets/ArenaMVP/Client/UI/BattleView.cs), [AnimalBattlePose.cs](Assets/ArenaMVP/Client/Presentation/AnimalBattlePose.cs), [BattleEffects.cs](Assets/ArenaMVP/Client/Presentation/BattleEffects.cs). 클라이언트는 서버가 보낸 상태를 화면에 그린다. |
+
+### Unity에서 수정할 위치
+
+| 작업 | 위치 |
+| --- | --- |
+| HUD·작전 입력·채팅 | 씬의 `[UI] > Canvas`에 `BattleView`가 연결되어 있습니다. 초상화와 빌드 아이콘 배치는 `Fighter Artwork` 아래에서, 플레이 중 생성되는 HUD·채팅은 [Client/UI](Assets/ArenaMVP/Client/UI)에서 수정합니다. |
+| 경기장·카메라·스폰 | 경기장 원본은 [Prefabs/Arena](Assets/ArenaMVP/Prefabs/Arena)에 있습니다. 씬의 `[Environment]`에는 경기장 인스턴스가 있고, 카메라·조명과 시작 위치는 `[Cameras]`, `[Lighting]`, `[SpawnPoints]`에서 찾을 수 있습니다. |
+| 동물·연출 | `[Fighters]`의 A/B는 공통 [Fighter 프리팹](Assets/ArenaMVP/Prefabs/Characters/Fighter.prefab)의 씬 인스턴스입니다. 경기 중 선택된 동물 모델은 각 인스턴스의 `Visual` 아래에 생성됩니다. 능력치는 [Data/Characters](Assets/ArenaMVP/Data/Characters), 애니메이션 원본은 [Art/Animations](Assets/ArenaMVP/Art/Animations)에서 수정합니다. |
+| 경기 실행·전략 해석 | `[Systems] > MatchRoot`에서 실행 모드에 따라 서버와 클라이언트를 연결합니다. 자연어 해석은 [Server/Strategy](Assets/ArenaMVP/Server/Strategy), 전투 판정과 통신 계약은 [Shared](Assets/ArenaMVP/Shared)에 있습니다. |
+
+씬의 대괄호 그룹은 편집용 컨테이너이므로 위치·회전은 0, 스케일은 1로 둡니다. 에셋을 옮길 때는 Unity Project 창에서 이동하거나 `.meta`를 함께 옮겨 참조를 유지합니다.
 
 ### 협업할 때 확인할 것
 
@@ -39,6 +50,8 @@
 | Simple Stylized Slash Pack 1 | 1.1 | `Assets/NamuFX` |
 | Polygonal's Low-Poly Particle Pack | 1.0 | `Assets/Polygonal Particles` |
 | Low-Poly Simple Nature Pack | 1.24 | `Assets/SimpleNaturePack` |
+
+동물 초상화와 경기장 배경은 선택 리소스입니다. 에셋 팩을 설치한 뒤 Unity 메뉴의 **Pomapy → Art → Recapture Animal Portraits and Arena**에서 생성할 수 있습니다. 생성 결과는 `Art/UI/LocalCaptures`에 저장되고 Git에서 제외됩니다. 이미지가 없으면 해당 그림만 숨기고 동물 이름, 선택 버튼, HUD와 빌드 아이콘은 표시됩니다.
 
 ## 두 PC에서 시작하기
 
@@ -165,7 +178,7 @@ Figma의 고양이 HP 10/40은 체력 25% 사례다. 현재 고양이의 같은 
 
 ## 전투 동작과 애니메이션
 
-여섯 종은 Cartoon Animal Pack 01의 종별 프리팹과 Idle·Jump·Attack 클립을 사용한다. 동물별 프리팹, 기본 능력치, 허용 행동은 Assets/ArenaMVP/Data의 각 FighterDefinition 에셋에 있다. 서버가 선택한 동물의 빌드를 전략 해석과 실제 전투에 함께 적용한다. 아래 문장은 입력 예시이며, 애니메이션은 서버가 매 순간 실제로 실행한 행동과 판정에 따라 재생된다.
+여섯 종은 Cartoon Animal Pack 01의 종별 프리팹과 Idle·Jump·Attack 클립을 사용한다. 동물별 프리팹, 기본 능력치, 허용 행동은 Assets/ArenaMVP/Data/Characters의 각 FighterDefinition 에셋에 있다. 서버가 선택한 동물의 빌드를 전략 해석과 실제 전투에 함께 적용한다. 아래 문장은 입력 예시이며, 애니메이션은 서버가 매 순간 실제로 실행한 행동과 판정에 따라 재생된다.
 
 | 입력 예시 | 실제 행동 | 화면에 보이는 동작 |
 |---|---|---|
@@ -182,7 +195,7 @@ Figma의 고양이 HP 10/40은 체력 25% 사례다. 현재 고양이의 같은 
 
 예고 공격은 발밑의 돌가루와 바닥 부채꼴로 방향을 알린다. 명중하면 상대가 맞은 자리에 결정 파편이 튀고, 빗나가면 휘두른 방향에 작은 먼지가 남는다. 마지막 타격 뒤에는 탈락한 동물 위치에서 한 번 더 크게 터진다. 작전 수정 중에는 파티클도 전투 시계와 함께 멈춘다.
 
-화염탄·서리창에는 투척 동작을, 불장판·치유 지대에는 뛰어올라 땅을 짚는 동작을 적용한다. 방패기사는 검과 방패를 착용하고 별도의 방패 들기·검 휘두르기 클립을 사용한다. 네 클립은 `Assets/ArenaMVP/Animations`에서 타이밍과 자세를 편집할 수 있다. 방어 중의 빛띠와 피격 섬광은 Unity 파티클로 그린다.
+화염탄·서리창에는 투척 동작을, 불장판·치유 지대에는 뛰어올라 땅을 짚는 동작을 적용한다. 방패기사는 검과 방패를 착용하고 별도의 방패 들기·검 휘두르기 클립을 사용한다. 네 클립은 `Assets/ArenaMVP/Art/Animations`에서 타이밍과 자세를 편집할 수 있다. 방어 중의 빛띠와 피격 섬광은 Unity 파티클로 그린다.
 
 **추가 제작 우선순위**
 
