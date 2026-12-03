@@ -20,10 +20,10 @@ MonoBehaviour:
   build:
     name: 코끼리
     maxHp: 470
-    damage: 21
+    damage: 32
     interval: 82
     moveSpeed: 1.7
-    range: 1.65
+    range: 2
     allowed:
     - Approach
     - BasicAttack

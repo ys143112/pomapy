@@ -20,10 +20,10 @@ MonoBehaviour:
   build:
     name: 고양이
     maxHp: 240
-    damage: 10
+    damage: 15
     interval: 35
     moveSpeed: 2.85
-    range: 1.5
+    range: 1.3
     allowed:
     - Approach
     - BasicAttack
