@@ -120,6 +120,7 @@ namespace Pomapy
                 s.revision = s.interprets = 0;
                 s.error = "";
                 s.text = s.active;
+                s.draftSkill = s.skill;
                 draft[i] = active[i];
                 lastValidatedDraft[i] = null;
                 lastValidatedText[i] = null;
@@ -159,11 +160,39 @@ namespace Pomapy
         public static bool CanUseAutomaticPlan(Seat s) =>
             !s.ready && !s.pending && !s.valid && !InterpretAllowed(s);
 
+        public FighterBuild BuildForDraft(int p)
+        {
+            var build = Builds[p].Copy();
+            if (State.phase == Phase.Editing) build.skill = State.seats[p].draftSkill;
+            return build;
+        }
+
+        public bool ChooseDraftBuild(int p, int revision, SkillBuild choice)
+        {
+            var s = State.seats[p];
+            if (State.phase != Phase.Editing || s.ready || revision <= s.revision ||
+                s.draftSkill == choice || !Enum.IsDefined(typeof(SkillBuild), choice)) return false;
+            s.revision = revision;
+            s.draftSkill = choice;
+            s.pending = s.valid = false;
+            s.preview = s.error = "";
+            draft[p] = lastValidatedDraft[p] = null;
+            lastValidatedText[p] = null;
+            Record("DraftBuildSelected", p, new { draftRevision = revision, choice });
+            return true;
+        }
+
         public bool RestoreActive(int p, int revision)
         {
             var s = State.seats[p];
             if (State.phase != Phase.Editing || s.ready || revision <= s.revision) return false;
             s.revision = revision;
+            if (s.draftSkill != s.skill)
+            {
+                s.draftSkill = s.skill;
+                lastValidatedDraft[p] = null;
+                lastValidatedText[p] = null;
+            }
             draft[p] = active[p];
             s.text = s.active;
             s.preview = active[p].Preview;
@@ -181,7 +210,7 @@ namespace Pomapy
             s.pending = false;
             if (error == null)
             {
-                try { draft[p] = Strategy.Parse(json, Builds[p]); }
+                try { draft[p] = Strategy.Parse(json, BuildForDraft(p)); }
                 catch (Exception ex) { error = "해석을 확인하세요. " + ex.Message; }
             }
             s.valid = draft[p] != null;
@@ -208,9 +237,10 @@ namespace Pomapy
         {
             var seat = State.seats[p];
             if (!Input || !seat.pending || seat.revision != revision || string.IsNullOrEmpty(seat.animalId)) return false;
-            var recommendation = SkillBuilds.RecommendedPlan(seat.animalId, seat.skill);
+            var skill = BuildForDraft(p).skill;
+            var recommendation = SkillBuilds.RecommendedPlan(seat.animalId, skill);
             if (!string.Equals(seat.text.Trim(), recommendation.Text, StringComparison.Ordinal)) return false;
-            Record("RecommendedStrategySelected", p, new { draftRevision = revision, seat.animalId, seat.skill });
+            Record("RecommendedStrategySelected", p, new { draftRevision = revision, seat.animalId, skill });
             return EndDraft(State.matchId, State.phaseId, p, revision, recommendation.Json, null);
         }
 
@@ -221,7 +251,7 @@ namespace Pomapy
             if (!s.valid)
             {
                 if (!CanUseAutomaticPlan(s) || lastValidatedDraft[p] != null) return false;
-                draft[p] = Strategy.AutomaticPlan(Builds[p]);
+                draft[p] = Strategy.AutomaticPlan(BuildForDraft(p));
                 s.text = "자동 작전 · 상황 판단";
                 s.preview = draft[p].Preview;
                 s.error = "";
@@ -234,6 +264,8 @@ namespace Pomapy
             {
                 for (int i = 0; i < 2; i++)
                 {
+                    if (State.phase == Phase.Editing && State.seats[i].draftSkill != Builds[i].skill)
+                        battle.ApplyBuild(i, State.seats[i].draftSkill);
                     if (active[i] != draft[i]) battle.ApplyStrategy(i);
                     active[i] = draft[i];
                     State.seats[i].active = State.seats[i].text;

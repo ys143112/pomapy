@@ -22,6 +22,7 @@ namespace Pomapy
             var view = JsonConvert.DeserializeObject<MatchState>(JsonConvert.SerializeObject(this));
             var other = view.seats[1 - seat];
             other.text = other.active = other.preview = other.error = other.stageReason = "";
+            other.draftSkill = other.skill;
             other.stage = "비공개";
             other.selected = other.action;
             other.rule = 0;
@@ -33,6 +34,7 @@ namespace Pomapy
     public partial class Seat
     {
         public int chances = 2, revision, interprets;
+        public SkillBuild draftSkill;
         public bool ready, pending, valid;
         public string text = "", active = "", preview = "", error = "";
     }
