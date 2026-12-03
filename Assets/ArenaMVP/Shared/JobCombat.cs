@@ -85,7 +85,7 @@ namespace Pomapy
                     target = InsideCourt(view.enemyPosition + view.previousEnemyStep * SkillBuilds.ZoneDelay);
                     return SkillBuilds.InRange(skill, Vector2.Distance(view.position, target));
                 case SkillBuild.Grove:
-                    return view.missingHp >= SkillBuilds.GroveHeal;
+                    return view.missingHp >= SkillBuilds.GroveAutoMissingHp;
                 case SkillBuild.Knight:
                     return view.enemyInMeleeRange || (view.projectileInFlight && view.projectileOnCourse);
                 default:
