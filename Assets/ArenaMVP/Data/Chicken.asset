@@ -20,10 +20,10 @@ MonoBehaviour:
   build:
     name: 닭
     maxHp: 265
-    damage: 8
+    damage: 12
     interval: 27
     moveSpeed: 2.55
-    range: 1.5
+    range: 1.15
     allowed:
     - Approach
     - BasicAttack

@@ -20,7 +20,7 @@ MonoBehaviour:
   build:
     name: 돼지
     maxHp: 360
-    damage: 11
+    damage: 17
     interval: 43
     moveSpeed: 2.08
     range: 1.5

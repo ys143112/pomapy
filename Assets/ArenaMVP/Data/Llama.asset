@@ -20,10 +20,10 @@ MonoBehaviour:
   build:
     name: 라마
     maxHp: 310
-    damage: 13
+    damage: 20
     interval: 51
     moveSpeed: 2.25
-    range: 1.75
+    range: 2.25
     allowed:
     - Approach
     - BasicAttack

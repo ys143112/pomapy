@@ -20,10 +20,10 @@ MonoBehaviour:
   build:
     name: 소
     maxHp: 400
-    damage: 16
+    damage: 24
     interval: 62
     moveSpeed: 1.9
-    range: 1.55
+    range: 1.7
     allowed:
     - Approach
     - BasicAttack
