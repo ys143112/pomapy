@@ -60,11 +60,11 @@ namespace Pomapy
                 Label(card,"Player",70,9,293,26,18,SeatColor(p),Owner(p)+"  /  "+Pet(p),true);
                 Label(card,"Loadout",70,34,320,21,15,Mist,SkillBuilds.Name(f.skill));
                 Label(card,"Chances",388,14,188,36,16,Paper,$"남은 기회   {f.chances} / 2",true).alignment = TextAnchor.MiddleRight;
-                Label(card,"Examples",17,64,562,25,15,Mist,"예시 작전");
-                panel.examples = new Button[3];
-                panel.examples[0] = ExampleButton(card,panel,0,"빌드 활용",Symbol.Spark,SkillBuilds.Example(f.skill));
-                panel.examples[1] = ExampleButton(card,panel,1,"거리 유지",Symbol.Move,"상대가 가까이 오면 물러나고, 3m 거리를 유지해");
-                panel.examples[2] = ExampleButton(card,panel,2,"매복 반격",Symbol.Guard,"제자리를 지키다가 상대가 기본 공격 사거리에 들어오면 때려");
+                panel.recommend = ActionButton(card,"추천 전략","추천 전략",17,78,562,39,Symbol.Spark,() => {
+                    var seat = root.State.seats[player];
+                    panel.field.text = SkillBuilds.Recommendation(seat.animalId, seat.skill);
+                    ((StrategyInputField)panel.field).FocusAtEnd();
+                });
                 Label(card,"Input label",17,132,354,27,16,Paper,"내 작전",true);
                 if (!initial)
                     panel.keep = ActionButton(card,"기존 전략 사용","기존 작전 복원",385,129,193,31,Symbol.Replay,() => {
@@ -86,20 +86,13 @@ namespace Pomapy
                 panel.scroll = ScrollText(card,"Rules",17,316,562,102,16,out panel.preview);
                 panel.confirm = ActionButton(card,"검증된 전략 확정","작전 확정",17,430,562,40,Symbol.Check,() => {
                     var seat = root.State.seats[player];
-                    if (seat.interprets >= MatchController.InterpretsPerPhase && panel.field.text.Trim() != seat.text)
+                    if (!MatchController.CanUseAutomaticPlan(seat) &&
+                        seat.interprets >= MatchController.InterpretsPerPhase && panel.field.text.Trim() != seat.text)
                         panel.field.text = seat.text;
                     else root.Send(player,"confirm",seat.revision);
                 },true);
                 panel.title = Label(card,"Peer",17,473,562,23,14,Mist);
             }
-        }
-
-        Button ExampleButton(Transform card, Panel panel, int slot, string label, Symbol symbol, string sentence)
-        {
-            return ActionButton(card,label,label,17+slot*189,92,184,34,symbol,() => {
-                panel.field.text = sentence;
-                ((StrategyInputField)panel.field).FocusAtEnd();
-            });
         }
 
         bool CanInterpret(int player, Seat seat, string text) => !seat.ready && sent[player] <= seat.revision &&
@@ -125,20 +118,24 @@ namespace Pomapy
             bool awaiting = sent[p] > f.revision;
             int left = MatchController.InterpretsPerPhase - f.interprets;
             bool exhausted = left <= 0 && !f.pending && !awaiting;
+            bool automatic = exhausted && MatchController.CanUseAutomaticPlan(f);
             bool restore = exhausted && !same && f.valid;
             ui.field.interactable = !f.ready;
-            foreach (var button in ui.examples) button.interactable = !f.ready && !exhausted;
+            ui.recommend.interactable = !f.ready && !exhausted;
             if (ui.keep) ui.keep.interactable = !f.ready && !awaiting;
             ui.interpret.interactable = CanInterpret(p, f, text);
             Caption(ui.interpret,exhausted ? "해석 횟수 소진" : $"작전 해석  ·  남은 {Math.Max(0,left)}회");
-            ui.confirm.interactable = !f.ready && (same || restore) && !awaiting && f.valid && !f.pending;
+            ui.confirm.interactable = automatic || (!f.ready && (same || restore) && !awaiting && f.valid && !f.pending);
             string preview = awaiting || (same && f.pending) ? "작전을 해석하고 있습니다…" :
+                f.ready ? f.preview :
+                automatic ? "해석 기회를 모두 사용했습니다. 자동 작전을 선택하면 캐릭터가 상황에 맞춰 전투합니다." :
                 restore ? "해석 횟수를 모두 사용했습니다. 마지막으로 검증된 문장을 복원할 수 있습니다." :
                 !same ? "Enter 또는 작전 해석 버튼으로 예상 행동을 확인할 수 있습니다." :
-                f.error != "" ? f.error : f.preview != "" ? f.preview : "작전을 입력하거나 위에서 예시를 선택하세요.";
+                f.error != "" ? f.error : f.preview != "" ? f.preview : "작전을 입력하거나 추천 전략 버튼을 눌러 보세요.";
             ui.preview.color = same && !awaiting && !f.pending && f.error != "" ? Gold : Paper;
             FillScroll(ui.scroll,ui.preview,preview);
-            Caption(ui.confirm,f.ready ? "확정 완료  ·  상대 대기 중" : restore ? "마지막으로 해석한 문장 복원" : "작전 확정");
+            Caption(ui.confirm,f.ready ? "확정 완료  ·  상대 대기 중" : automatic ? "자동 작전으로 확정" :
+                restore ? "마지막으로 해석한 문장 복원" : "작전 확정");
             ui.title.text = other.ready ? "상대가 작전을 확정했습니다." : "상대가 작전을 작성하고 있습니다.";
         }
 

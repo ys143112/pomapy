@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 
 namespace Pomapy
@@ -85,17 +88,101 @@ namespace Pomapy
             SkillBuild.Lightning => seat.travelled - seat.lastDischargeDistance >= ChargeDistance,
             _ => Active(seat.skill) && tick >= seat.job.nextCast
         };
-        public static string Example(SkillBuild build) => build switch {
-            SkillBuild.Flame => "붙어서 방향을 고정하고 예고 공격해",
-            SkillBuild.Tide => "가만히 기다리다가 한 대 맞으면 반격해",
-            SkillBuild.Lightning => "상대를 왼쪽으로 돌다가 충전되면 붙어서 때려",
-            SkillBuild.Pyromancer => "상대가 움직이는 방향으로 2m 앞에 화염탄을 던져. 안 닿으면 적 불장판을 피해 사거리까지 접근해",
-            SkillBuild.FireField => "우리 사이에 불장판을 깔고, 다시 쓸 때까지 오른쪽 뒤로 빠져",
-            SkillBuild.Frost => "서리창을 던지고 재사용을 기다리는 동안 거리를 벌려",
-            SkillBuild.Grove => "체력이 70% 아래면 치유 지대를 깔아. 지대가 남아 있으면 안으로 돌아가서 기다리고, 그 밖에는 붙어서 싸워",
-            SkillBuild.Knight => "다가오는 적이 2m 안에 들어오면 방패를 들고 붙어서 검으로 반격해",
-            _ => "붙어서 공격해"
-        };
+        public static string Recommendation(string animalId, SkillBuild build) => RecommendedPlan(animalId, build).Text;
+
+        internal static (string Text, string Json) RecommendedPlan(string animalId, SkillBuild build)
+        {
+            var rules = new JArray();
+            var sentences = new List<string>();
+            bool cat = animalId == "cat";
+            bool aimed = build == SkillBuild.Flame;
+            bool rangedCat = cat && Range(build) > 0;
+            string attack = aimed ? "예고 공격해" : "기본 공격해";
+
+            void Add(string sentence, JToken action, params JArray[] guards)
+            {
+                sentences.Add(sentence);
+                var conditions = new JArray();
+                foreach (var guard in guards) conditions.Add(guard);
+                rules.Add(new JObject { ["all"] = conditions, ["do"] = action });
+            }
+
+            JArray When(string sensor, bool value = true) => new JArray(sensor, "==", value);
+            JObject Attack(bool approach) => new JObject {
+                ["action"] = aimed ? "AimedStrike" : "BasicAttack",
+                ["onOutOfRange"] = approach ? "Approach" : "Wait"
+            };
+            JObject Cast(SkillTarget target) => new JObject { ["action"] = "UseSkill", ["target"] = target.ToString() };
+            JObject Utility(string style, params string[] candidates) => new JObject {
+                ["utility"] = new JObject { ["style"] = style, ["candidates"] = new JArray(candidates) }
+            };
+
+            if (rangedCat)
+            {
+                Add("상대가 예고 공격을 준비하면 후퇴해.", "Retreat", When("enemyWindingUp"));
+                Add("그 밖에는 안전을 우선해 거리 조절과 기본 공격을 상황에 맡겨. 스킬은 쓸 수 있을 때 써.",
+                    Utility("Cautious", "KeepDistance", "BasicAttack", "Approach", "Wait"));
+            }
+            else
+            {
+                switch (build)
+                {
+                    case SkillBuild.Tide:
+                        Add("피격 후 반격 회복이 가능하면 물러나지 말고 기본 공격으로 반격해.", Attack(true), When("skillReady"));
+                        break;
+                    case SkillBuild.Pyromancer:
+                    case SkillBuild.Frost:
+                        Add($"{ActionLabel(build)}은 스킬이 준비되고 상대가 스킬 사거리 안에 있을 때 예상 진로에 시전해.",
+                            Cast(SkillTarget.Lead), When("skillReady"), When("inSkillRange"));
+                        break;
+                    case SkillBuild.FireField:
+                        Add("불장판이 준비됐고 상대가 스킬 사거리 안에 있으면 나와 상대 사이에 깔아.",
+                            Cast(SkillTarget.Between), When("skillReady"), When("inSkillRange"));
+                        break;
+                    case SkillBuild.Grove:
+                        Add($"체력이 {GroveAutoMissingHp} 이상 줄고 스킬이 준비되면 발밑에 치유 지대를 깔아.",
+                            Cast(SkillTarget.Self), When("skillReady"), new JArray("missingHp", ">=", GroveAutoMissingHp));
+                        Add("치유 지대가 남아 있는데 밖에 있으면 안으로 돌아와.", "ReturnToGrove",
+                            When("ownGroveActive"), When("inOwnGrove", false));
+                        Add("치유 지대 안에서는 기본 공격 사거리에 들어온 상대만 때려.", Attack(false), When("inOwnGrove"));
+                        break;
+                    case SkillBuild.Knight:
+                        Add("방패가 준비됐고 상대가 나를 기본 공격으로 때릴 수 있는 거리에 들어오면 방패를 들어.",
+                            Cast(SkillTarget.Self), When("skillReady"), When("enemyInMeleeRange"));
+                        break;
+                }
+
+                if (cat) Add("내 공격이 적중한 직후에는 잠깐 후퇴해.", "Retreat", When("recentHit"));
+                if (build == SkillBuild.Lightning)
+                {
+                    Add("충전이 안 됐으면 상대 주위를 왼쪽으로 돌아.", "StrafeLeft", When("skillReady", false));
+                    Add("충전됐으면 접근, 기본 공격, 대기 중 무엇을 할지 상황에 맡겨.",
+                        Utility("Balanced", "Approach", "BasicAttack", "Wait"));
+                }
+                else
+                {
+                    var engage = animalId switch {
+                        "cat" => $"내 기본 공격 사거리 안이면 {attack}. 사거리 밖이면 접근해.",
+                        "chicken" => $"내 기본 공격 사거리 안이면 {attack}. 사거리 밖이면 접근해. 재사용 중이면 기다려.",
+                        "llama" => $"내 기본 공격이 닿는 거리까지만 접근해서 {attack}.",
+                        "pig" => $"내 기본 공격 사거리까지 접근해서 {attack}. 상대가 사거리 밖으로 나가면 다시 접근해.",
+                        "cow" => $"내 기본 공격 사거리까지 접근해. 공격이 준비되면 {attack}. 재사용 중이면 기다려.",
+                        "elephant" => $"내 기본 공격이 닿자마자 멈추고 {attack}. 상대가 사거리 안에 있으면 더 쫓지 마.",
+                        _ => $"내 기본 공격 사거리까지 접근해서 {attack}."
+                    };
+                    Add(sentences.Count == 0 ? engage : $"그 밖에는 {engage}", Attack(true));
+                }
+            }
+
+            var plan = new JObject {
+                ["version"] = 2, ["global"] = new JArray(),
+                ["stages"] = new JArray(new JObject {
+                    ["name"] = "추천 전략", ["next"] = new JArray(), ["rules"] = rules
+                })
+            };
+            if (Active(build)) plan["skillPolicy"] = rangedCat ? "Auto" : "Explicit";
+            return (string.Join(" ", sentences), plan.ToString(Formatting.None));
+        }
         public static string Status(Seat seat, int tick)
         {
             string status = "";

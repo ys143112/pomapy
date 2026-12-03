@@ -95,6 +95,7 @@ namespace Pomapy
         static readonly Dictionary<string,Sensor> sensors = new Dictionary<string,Sensor>
         {
             ["hpRatio"] = new Sensor("내 체력 비율", "", 1, (o,m) => o.hpRatio),
+            ["missingHp"] = new Sensor("최대 체력에서 현재 체력을 뺀 값", "HP", double.PositiveInfinity, (o,m) => o.missingHp),
             ["stageVisits"] = new Sensor("이 작전에서 현재 단계에 진입한 횟수 (첫 진입은 1)", "회", MatchController.Limit + 1, (o,m) => m.visits[m.stage]),
             ["stageCasts"] = new Sensor("이 단계에서 직접 시전을 시작한 횟수", "회", MatchController.Limit, (o,m) => m.casts),
             ["stageDamageDealt"] = new Sensor("이 단계에서 실제로 깎은 상대 체력 (지속 피해 포함)", "HP", double.PositiveInfinity, (o,m) => m.damageDealt),
@@ -582,6 +583,25 @@ namespace Pomapy
                 Require(next >= 0,"전환할 단계가 없습니다.");
                 return new Edge { all = all, next = next, why = Describe(all) };
             }).ToArray();
+        }
+
+        internal static Strategy AutomaticPlan(FighterBuild build)
+        {
+            var rule = new JObject {
+                ["all"] = new JArray(),
+                ["do"] = new JObject { ["utility"] = new JObject {
+                    ["style"] = "Balanced",
+                    ["candidates"] = new JArray(AvailableUtilityMoves(build))
+                } }
+            };
+            var root = new JObject {
+                ["version"] = 2, ["global"] = new JArray(),
+                ["stages"] = new JArray(new JObject {
+                    ["name"] = "자동 작전", ["next"] = new JArray(), ["rules"] = new JArray(rule)
+                })
+            };
+            if (SkillBuilds.Active(build.skill)) root["skillPolicy"] = "Auto";
+            return ParsePlan(root, build);
         }
 
         static Strategy ParsePlan(JObject root, FighterBuild build)

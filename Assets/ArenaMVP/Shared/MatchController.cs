@@ -16,6 +16,8 @@ namespace Pomapy
         public readonly FighterBuild[] Builds = new FighterBuild[2];
         readonly FighterDefinition[] animals;
         readonly Strategy[] draft = new Strategy[2], active = new Strategy[2];
+        readonly Strategy[] lastValidatedDraft = new Strategy[2];
+        readonly string[] lastValidatedText = new string[2];
         public const int WindupTicks = 15;
         public const float AimHalfAngle = 15f;
         readonly BattleSimulation battle;
@@ -53,6 +55,8 @@ namespace Pomapy
                     seat.hp = seat.maxHp = Builds[p].maxHp;
                 }
                 draft[p] = active[p] = null;
+                lastValidatedDraft[p] = null;
+                lastValidatedText[p] = null;
             }
             battle.Reset();
             ResetChat();
@@ -117,6 +121,8 @@ namespace Pomapy
                 s.error = "";
                 s.text = s.active;
                 draft[i] = active[i];
+                lastValidatedDraft[i] = null;
+                lastValidatedText[i] = null;
                 s.preview = draft[i].Preview;
             }
             Record("EditOpened", p, new { remainingA = State.seats[0].chances, remainingB = State.seats[1].chances, fighters = State.seats });
@@ -148,9 +154,10 @@ namespace Pomapy
         }
 
         // Each accepted interpret costs up to three model calls; the client cannot be trusted to throttle itself.
-        // shortcut: a fixed count per phase, so a model outage can exhaust it before any draft validates; add a wall-clock cooldown if that shows up in playtests.
         public const int InterpretsPerPhase = 5;
         static bool InterpretAllowed(Seat s) => s.interprets < InterpretsPerPhase;
+        public static bool CanUseAutomaticPlan(Seat s) =>
+            !s.ready && !s.pending && !s.valid && !InterpretAllowed(s);
 
         public bool RestoreActive(int p, int revision)
         {
@@ -181,13 +188,46 @@ namespace Pomapy
             s.error = error ?? "";
             s.preview = draft[p]?.Preview ?? "";
             Record(s.valid ? "StrategyValidated" : "StrategyRejected", p, new { draftRevision = revision, json = draft[p]?.Json, s.error });
+            if (s.valid)
+            {
+                lastValidatedDraft[p] = draft[p];
+                lastValidatedText[p] = s.text;
+            }
+            else if (!InterpretAllowed(s) && lastValidatedDraft[p] != null)
+            {
+                draft[p] = lastValidatedDraft[p];
+                s.text = lastValidatedText[p];
+                s.preview = draft[p].Preview;
+                s.error = "";
+                s.valid = true;
+            }
             return true;
+        }
+
+        public bool TryCompleteRecommendedDraft(int p, int revision)
+        {
+            var seat = State.seats[p];
+            if (!Input || !seat.pending || seat.revision != revision || string.IsNullOrEmpty(seat.animalId)) return false;
+            var recommendation = SkillBuilds.RecommendedPlan(seat.animalId, seat.skill);
+            if (!string.Equals(seat.text.Trim(), recommendation.Text, StringComparison.Ordinal)) return false;
+            Record("RecommendedStrategySelected", p, new { draftRevision = revision, seat.animalId, seat.skill });
+            return EndDraft(State.matchId, State.phaseId, p, revision, recommendation.Json, null);
         }
 
         public bool Confirm(int p, int revision)
         {
             var s = State.seats[p];
-            if (!Input || s.ready || !s.valid || s.revision != revision) return false;
+            if (!Input || s.ready || s.pending || s.revision != revision) return false;
+            if (!s.valid)
+            {
+                if (!CanUseAutomaticPlan(s) || lastValidatedDraft[p] != null) return false;
+                draft[p] = Strategy.AutomaticPlan(Builds[p]);
+                s.text = "자동 작전 · 상황 판단";
+                s.preview = draft[p].Preview;
+                s.error = "";
+                s.valid = true;
+                Record("AutomaticStrategySelected", p, new { draftRevision = revision, json = draft[p].Json });
+            }
             s.ready = true;
             Record("StrategyConfirmed", p, new { s.text, json = draft[p].Json });
             if (State.seats.All(seat => seat.ready))
