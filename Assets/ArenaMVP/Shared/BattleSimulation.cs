@@ -533,7 +533,8 @@ namespace Pomapy
             if (seat.skill == SkillBuild.Lightning)
             {
                 seat.lastDischargeDistance = seat.travelled;
-                seat.nextAttack = Math.Max(State.combatTick + 1, seat.nextAttack - SkillBuilds.LightningRefund);
+                int refund = Mathf.RoundToInt(Builds[p].interval * SkillBuilds.LightningRefundFraction);
+                seat.nextAttack = Math.Max(State.combatTick + 1, seat.nextAttack - refund);
             }
             seat.lastSkillTick = State.combatTick;
             seat.skillUses++;

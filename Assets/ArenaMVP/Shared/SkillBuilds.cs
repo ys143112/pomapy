@@ -11,15 +11,15 @@ namespace Pomapy
     public static class SkillBuilds
     {
         public static readonly SkillBuild[] Options = (SkillBuild[])Enum.GetValues(typeof(SkillBuild));
-        public const int FlameBonus = 6, TideHeal = 4, TideWindow = 2 * MatchController.Hz, LightningRefund = 18;
-        public const float ChargeDistance = 2.5f;
-        public const int FireImpact = 14, BurnDamage = 4, BurnPulses = 4, BurnPeriod = 35;
-        public const int FrostDamage = 11, SlowTicks = 120, GuardTicks = 100, CounterWindow = 150, CounterBonus = 14;
-        public const float FrostSpeed = .65f, GuardMultiplier = .40f;
-        public const int FieldDamage = 7, GroveHeal = 8, ZonePeriod = 40, ZonePulses = 5;
+        public const int FlameBonus = 11, TideHeal = 5, TideWindow = 2 * MatchController.Hz;
+        public const float ChargeDistance = 2f, LightningRefundFraction = .25f;
+        public const int FireImpact = 20, BurnDamage = 5, BurnPulses = 4, BurnPeriod = 35;
+        public const int FrostDamage = 14, SlowTicks = 100, GuardTicks = 80, CounterWindow = 150, CounterBonus = 17;
+        public const float FrostSpeed = .70f, GuardMultiplier = .50f;
+        public const int FieldDamage = 10, GroveHeal = 10, GroveAutoMissingHp = 2 * GroveHeal, ZonePeriod = 40, ZonePulses = 5;
         public const int ThrowTicks = 10, PlantTicks = 14;
         public const int ZoneDelay = 28, ZoneDuration = ZoneDelay + (ZonePulses - 1) * ZonePeriod + 1;
-        public const float FieldRadius = 1.5f, GroveRadius = 1.65f, BoltRadius = .52f, BoltSpeed = 6f;
+        public const float FieldRadius = 1.95f, GroveRadius = 1.85f, BoltRadius = .52f, BoltSpeed = 6f;
 
         public static bool Active(SkillBuild build) => build == SkillBuild.Pyromancer || build == SkillBuild.FireField ||
             build == SkillBuild.Frost || build == SkillBuild.Grove || build == SkillBuild.Knight;
@@ -54,8 +54,8 @@ namespace Pomapy
         public static bool InRange(SkillBuild build, double distance) =>
             Active(build) && (Range(build) == 0 || distance <= Range(build) + .00001);
         public static int Cooldown(SkillBuild build) => build switch {
-            SkillBuild.Pyromancer => 240, SkillBuild.FireField => 340, SkillBuild.Frost => 250,
-            SkillBuild.Grove => 400, SkillBuild.Knight => 280, _ => 0
+            SkillBuild.Pyromancer => 275, SkillBuild.FireField => 325, SkillBuild.Frost => 250,
+            SkillBuild.Grove => 450, SkillBuild.Knight => 300, _ => 0
         };
         public static string Name(SkillBuild build) => build switch {
             SkillBuild.Flame => "화염 강타", SkillBuild.Tide => "파도 반격", SkillBuild.Lightning => "번개 기동",
@@ -70,12 +70,12 @@ namespace Pomapy
         public static string Description(SkillBuild build) => build switch {
             SkillBuild.Flame => $"예고 공격 적중 시 피해 +{FlameBonus}.",
             SkillBuild.Tide => $"피격 후 2초 안에 반격 적중 시 HP {TideHeal} 회복.",
-            SkillBuild.Lightning => $"{ChargeDistance}m 이동 후 적중 시 다음 공격이 0.36초 빨라집니다.",
+            SkillBuild.Lightning => $"{ChargeDistance}m 이동 후 공격 적중 시 기본 공격 간격의 {LightningRefundFraction:0%}만큼 남은 재사용 시간이 줄어듭니다.",
             SkillBuild.Pyromancer => $"화염탄 적중 시 피해 {FireImpact}. 이어서 화상이 {BurnDamage}씩 {BurnPulses}회 적용됩니다.",
             SkillBuild.FireField => $"지정 위치에 반경 {FieldRadius}m 불장판. 안에 있는 적에게 {FieldDamage}씩 최대 {ZonePulses}회.",
-            SkillBuild.Frost => $"서리창 적중 시 피해 {FrostDamage}. 2.4초간 적 이동 속도 35% 감소.",
+            SkillBuild.Frost => $"서리창 적중 시 피해 {FrostDamage}. {SlowTicks / (float)MatchController.Hz:0.#}초간 적 이동 속도 {1f - FrostSpeed:0%} 감소.",
             SkillBuild.Grove => $"발밑에 반경 {GroveRadius}m 치유 지대. 안에 머무르면 HP {GroveHeal}씩 최대 {ZonePulses}회 회복.",
-            SkillBuild.Knight => $"2초간 받는 피해 60% 감소. 첫 방어 후 3초 내 다음 검격 피해 +{CounterBonus}.",
+            SkillBuild.Knight => $"{GuardTicks / (float)MatchController.Hz:0.#}초간 받는 피해 {1f - GuardMultiplier:0%} 감소. 첫 방어 후 {CounterWindow / (float)MatchController.Hz:0.#}초 내 다음 근접 공격 피해 +{CounterBonus}.",
             _ => "동물의 기본 공격과 이동 능력을 사용합니다."
         };
         public static bool Ready(Seat seat, int tick) => seat.skill switch {
