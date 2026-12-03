@@ -132,6 +132,7 @@ namespace Pomapy
                     if (match.BeginDraft(p, c.revision, c.text))
                     {
                         int job = ++jobIds[p];
+                        if (match.TryCompleteRecommendedDraft(p, c.revision)) break;
                         Func<bool> cancelled = () => jobIds[p] != job;
                         match.Record("CompilerStarted", p, new { model = StrategyCompiler.Model, draftRevision = c.revision });
                         Action<string,string> completed = (json, error) =>

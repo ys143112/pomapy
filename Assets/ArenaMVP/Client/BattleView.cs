@@ -37,10 +37,9 @@ namespace Pomapy
         class Panel
         {
             public InputField field;
-            public Button interpret, confirm, keep;
+            public Button recommend, interpret, confirm, keep;
             public Text preview, title;
             public ScrollRect scroll;
-            public Button[] examples;
         }
 
         [SerializeField] Texture2D portraitSheet, abilitySheet, clearingArt;
