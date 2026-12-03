@@ -298,7 +298,7 @@ public class MatchTests
             Assert.That(cat.x,Is.InRange(-6f,6f));
             Assert.That(cat.z,Is.InRange(-4f,4f));
         }
-        Assert.AreEqual(4f,cat.z);
+        Assert.AreEqual(4f,cat.z,.0001f); // wall clamp accumulates float error (3.99999738)
         Assert.Less(cat.x,5);
     }
 
