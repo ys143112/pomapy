@@ -193,7 +193,7 @@ namespace Pomapy
                 var a = s.seats[0];
                 var b = s.seats[1];
                 float distance = Vector2.Distance(new Vector2(a.x,a.z), new Vector2(b.x,b.z));
-                separation.text = $"거리  {distance:0.00} m";
+                separation.text = $"현재 거리  {Metres(distance)}";
             }
             for (int p=0;p<2;p++)
             {

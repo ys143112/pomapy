@@ -15,6 +15,7 @@ namespace Pomapy
         readonly float modelScale, range;
         readonly LineRenderer trace;
         readonly MaterialPropertyBlock traceColor = new MaterialPropertyBlock();
+        Quaternion? heading;
         public string AnimalId { get; }
 
         public AnimalBattlePose(Transform visual, FighterDefinition animal, Material strikeMaterial, BuildClips clips)
@@ -113,8 +114,9 @@ namespace Pomapy
             bool winding = seat.windupUntil >= tick;
             float windup = winding ? 1f - (seat.windupUntil - tick) / (float)MatchController.WindupTicks : 0;
             var step = new Vector3(seat.stepX, 0, seat.stepZ);
-            bool moving = step.sqrMagnitude > 0 && !finished;
-            // Every path, including orbiting and wall-following, faces its actual displacement.
+            const float minimumStrideStep = .005f;
+            bool moving = step.sqrMagnitude >= minimumStrideStep * minimumStrideStep && !finished;
+            // Face meaningful displacement, letting small radial corrections stay in the idle pose.
             Vector3 facing = moving ? step.normalized : winding || strikeAge < 16 ? aim : toward;
             int castAge = tick - seat.lastSkillTick;
             bool aimingCast = (SkillBuilds.Projectile(seat.skill) && castAge < 12) ||
@@ -168,7 +170,11 @@ namespace Pomapy
             Sample(clip, phase);
             PlaceModel();
             visual.localPosition = offset + Vector3.up * lift;
-            visual.rotation = Quaternion.LookRotation(facing) * Quaternion.Euler(pitch, 0, roll);
+            var targetHeading = Quaternion.LookRotation(facing);
+            heading = heading.HasValue
+                ? Quaternion.RotateTowards(heading.Value, targetHeading, 720f * Time.unscaledDeltaTime)
+                : targetHeading;
+            visual.rotation = heading.Value * Quaternion.Euler(pitch, 0, roll);
             motion.Show(seat, tick + endingTicks);
             ShowStrike(seat, aim, winding, strikeAge, tick - seat.lastMiss < seat.TicksSinceStrike(tick));
         }

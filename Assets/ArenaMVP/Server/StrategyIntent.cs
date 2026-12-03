@@ -8,7 +8,7 @@ namespace Pomapy
     internal static class StrategyIntent
     {
         // Convert model choices to the existing battle format before applying its strict validator.
-        static readonly string[] primaryChoices = { "move", "attack", "cast", "distance", "orbit", "destination", "utility" };
+        static readonly string[] primaryChoices = { "move", "attack", "cast", "distance", "retreatTo", "orbit", "destination", "utility" };
 
         static JObject Type(string type) => new JObject { ["type"] = type };
         static JObject EnumOf(params string[] choices) => new JObject { ["type"] = "string", ["enum"] = new JArray(choices) };
@@ -18,6 +18,44 @@ namespace Pomapy
         static JObject ObjectOf(JObject properties, params string[] required) => new JObject {
             ["type"] = "object", ["properties"] = properties, ["required"] = new JArray(required), ["additionalProperties"] = false
         };
+        static JObject AnyOf(JArray choices) => new JObject { ["anyOf"] = choices };
+
+        static JObject DistanceSchema(params string[] required)
+        {
+            var properties = new JObject { ["orbit"] = EnumOf("left", "right", "none"), ["degrees"] = Type("number") };
+            foreach (string field in required) properties[field] = Type("number");
+            return ObjectOf(properties, required);
+        }
+
+        static JObject CastSchema(FighterBuild build)
+        {
+            var target = EnumOf(SkillBuilds.SupportedTargets(build.skill).Select(value => value.ToString()).ToArray());
+            if (SkillBuilds.SupportsOffsetTarget(build.skill))
+                target = AnyOf(new JArray(target, ObjectOf(new JObject {
+                    ["anchor"] = EnumOf(Enum.GetNames(typeof(AimAnchor))),
+                    ["direction"] = EnumOf(Enum.GetNames(typeof(AimDirection))),
+                    ["meters"] = Type("number")
+                }, "anchor", "direction", "meters")));
+            return ObjectOf(new JObject { ["target"] = target });
+        }
+
+        static JObject DestinationSchema(string[] ids)
+        {
+            var variants = new JArray();
+            var simple = ids.Where(id => id is not ("SavedPosition" or "Point" or "StageOffset")).ToArray();
+            if (simple.Length > 0)
+                variants.Add(ObjectOf(new JObject { ["id"] = EnumOf(simple), ["stopDistance"] = Type("number") }, "id"));
+            if (ids.Contains("SavedPosition"))
+                variants.Add(ObjectOf(new JObject { ["id"] = EnumOf("SavedPosition"), ["stopDistance"] = Type("number"),
+                    ["slot"] = Type("string") }, "id"));
+            if (ids.Contains("Point"))
+                variants.Add(ObjectOf(new JObject { ["id"] = EnumOf("Point"), ["stopDistance"] = Type("number"),
+                    ["x"] = Type("number"), ["z"] = Type("number") }, "id", "x", "z"));
+            if (ids.Contains("StageOffset"))
+                variants.Add(ObjectOf(new JObject { ["id"] = EnumOf("StageOffset"), ["stopDistance"] = Type("number"),
+                    ["direction"] = EnumOf("Forward", "Back", "Left", "Right"), ["meters"] = Type("number") }, "id", "direction", "meters"));
+            return AnyOf(variants);
+        }
 
         public static string Schema(FighterBuild build, bool review)
         {
@@ -30,27 +68,37 @@ namespace Pomapy
                 ["candidates"] = ArrayOf(EnumOf(Strategy.AvailableUtilityMoves(build)), 2),
                 ["preferredDistance"] = Type("number")
             });
-            var choice = ObjectOf(new JObject {
-                ["move"] = EnumOf(moves), ["attack"] = EnumOf("BasicAttack", "AimedStrike"), ["cast"] = Type("object"),
-                ["distance"] = Type("object"), ["orbit"] = Type("object"), ["destination"] = Type("object"),
+            bool active = SkillBuilds.Active(build.skill);
+            var waypoints = Strategy.AvailableWaypoints(build);
+            var choices = new JObject {
+                ["move"] = EnumOf(moves), ["attack"] = EnumOf("BasicAttack", "AimedStrike"),
+                ["distance"] = AnyOf(new JArray(DistanceSchema("target"), DistanceSchema("min", "max"))),
+                ["retreatTo"] = new JObject { ["type"] = "number", ["description"] = "Stop retreating at this separation in meters. Never close in from farther away." },
+                ["orbit"] = ObjectOf(new JObject { ["side"] = EnumOf("left", "right"), ["degrees"] = Type("number") }, "side", "degrees"),
                 ["utility"] = utility, ["meleeWhenReady"] = Type("boolean"), ["avoidFire"] = Type("boolean"),
-                ["skillWhenReady"] = ObjectOf(new JObject { ["target"] = new JObject { ["type"] = new JArray("string", "object") } }),
                 ["holdFire"] = Type("boolean"), ["holdSkill"] = Type("boolean"),
                 ["outsideRange"] = EnumOf(moves), ["recharging"] = EnumOf(moves)
-            });
+            };
+            if (waypoints.Length > 0) choices["destination"] = DestinationSchema(waypoints);
+            if (active)
+            {
+                var cast = CastSchema(build);
+                choices["cast"] = cast;
+                choices["skillWhenReady"] = cast.DeepClone();
+            }
+            var choice = ObjectOf(choices);
             var branch = ObjectOf(new JObject { ["when"] = ArrayOf(condition, 1), ["choose"] = choice }, "when", "choose");
             var stage = ObjectOf(new JObject {
                 ["name"] = Type("string"), ["transitions"] = ArrayOf(transition), ["cases"] = ArrayOf(branch),
                 ["otherwise"] = choice, ["remember"] = new JObject { ["type"] = new JArray("boolean", "string") }
             }, "name", "otherwise");
-            bool active = SkillBuilds.Active(build.skill);
             var plan = new JObject { ["stages"] = ArrayOf(stage, 1), ["interrupts"] = ArrayOf(transition) };
             if (active) plan["skillMode"] = EnumOf("Auto", "Explicit", "Disabled");
             var alternatives = new JArray(
                 active ? ObjectOf(plan, "stages", "skillMode") : ObjectOf(plan, "stages"),
                 ObjectOf(new JObject { ["unsupported"] = Type("string") }, "unsupported"));
             if (review) alternatives.Add(ObjectOf(new JObject { ["verified"] = Type("boolean") }, "verified"));
-            return new JObject { ["anyOf"] = alternatives }.ToString(Formatting.None);
+            return AnyOf(alternatives).ToString(Formatting.None);
         }
 
         static FormatException Invalid(JToken at, string message) =>
@@ -129,7 +177,7 @@ namespace Pomapy
 
         static JObject Rule(JToken token, JArray conditions, string skillMode, string[] utilityMoves)
         {
-            var choice = Object(token, "move", "attack", "cast", "distance", "orbit", "destination", "utility",
+            var choice = Object(token, "move", "attack", "cast", "distance", "retreatTo", "orbit", "destination", "utility",
                 "meleeWhenReady", "skillWhenReady", "holdFire", "holdSkill", "avoidFire", "outsideRange", "recharging");
             var primary = primaryChoices.Where(key => choice[key] != null).ToArray();
             if (primary.Length != 1) throw Invalid(token, "행동 종류를 하나만 선택하세요.");
@@ -169,9 +217,17 @@ namespace Pomapy
                     Copy(Object(choice["cast"], "target"), parameters, "target");
                     break;
                 case "distance":
-                    var distance = Object(choice["distance"], "min", "max", "orbit", "degrees");
+                    var distance = Object(choice["distance"], "target", "min", "max", "orbit", "degrees");
                     parameters = (JObject)distance.DeepClone();
+                    if (parameters["target"] is JToken target)
+                    {
+                        parameters.Remove("target");
+                        parameters["targetDistance"] = target;
+                    }
                     action = parameters;
+                    break;
+                case "retreatTo":
+                    Copy(choice, parameters, "retreatTo");
                     break;
                 case "orbit":
                     var orbit = Object(choice["orbit"], "side", "degrees");

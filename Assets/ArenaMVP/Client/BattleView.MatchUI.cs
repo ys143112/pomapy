@@ -10,9 +10,12 @@ namespace Pomapy
 
         void FightScreen()
         {
-            var distance = Plate(screen,"Separation",569,93,142,32);
-            separation = Label(distance,"Metres",0,0,142,32,15,Paper);
+            var distance = Plate(screen,"Separation",502,93,276,54);
+            separation = Label(distance,"Metres",0,4,276,22,16,Paper,"",true);
             separation.alignment = TextAnchor.MiddleCenter;
+            var ranges = Label(distance,"Basic attack range",0,26,276,22,14,Mist,
+                $"기본 공격 사거리   A {Metres(root.State.seats[0].meleeRange)}  ·  B {Metres(root.State.seats[1].meleeRange)}");
+            ranges.alignment = TextAnchor.MiddleCenter;
             DamageLabels();
             if (root.MySeat is 0 or 1)
                 BuildChat(32, 538, true, root.MySeat);
@@ -31,6 +34,8 @@ namespace Pomapy
                 combatStrategy[p] = ScrollText(card,"Strategy text",14,60,568,54,16,out current[p]);
             }
         }
+
+        static string Metres(float? distance) => distance.HasValue ? $"{distance.Value:0.00} m" : "—";
 
         void StrategyScreen()
         {

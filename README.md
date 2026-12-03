@@ -274,7 +274,7 @@ Unity Test Runner에서 `Pomapy.EditTests`는 E01–E09, D2 경계값, 잘못된
 
 ## v1 빌드의 검수 기록
 
-실제 Gemini 예문 검사를 재실행하려면 Windows 에디터를 시작할 때 환경 변수 `POMAPY_TEST_LIVE_GEMINI=1`을 지정하고 Test Runner에서 `LiveTactics`를 실행한다. v2 검사는 기본 전술과 단계 전환 예문을 모델에 보낸다. 기본 자동 검사에서는 건너뛴다.
+실제 Gemini 예문 검사를 재실행하려면 Windows 에디터를 시작할 때 환경 변수 `POMAPY_TEST_LIVE_GEMINI=1`을 지정하고 Test Runner의 PlayMode → `LiveTactics`에서 확인할 문장에 해당하는 테스트를 하나씩 실행한다. 각 문장은 독립적으로 실행할 수 있다. HTTP 429로 해석이 끝난 항목은 건너뛴 것으로 표시되므로, 할당량이 회복되면 해당 항목만 다시 실행한다. 기본 자동 검사에서는 건너뛴다.
 
 | 항목 | 결과 |
 |---|---|

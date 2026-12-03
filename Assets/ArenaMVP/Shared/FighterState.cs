@@ -7,6 +7,7 @@ namespace Pomapy
     public partial class Seat
     {
         public string animalId, animalName;
+        public float? meleeRange;
         public SkillBuild skill;
         public int lastSkillTick = -1000, skillUses, lastHeal;
         public float lastDischargeDistance;

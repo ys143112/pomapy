@@ -24,6 +24,9 @@ namespace Pomapy
             public Waypoint lastWaypoint;
             public MovementUtility lastUtility;
             public MovementCandidate? previousUtilityCandidate;
+            public Intent lastBand;
+            public Move bandMotion;
+            public float? bandTarget;
             public string reason = "작전 시작";
             public void Enter(int next, int tick, double travelled, string why)
             {
@@ -35,6 +38,9 @@ namespace Pomapy
                 lastWaypoint = null;
                 lastUtility = null;
                 previousUtilityCandidate = null;
+                lastBand = null;
+                bandMotion = Move.Wait;
+                bandTarget = null;
                 hits = taken = 0;
                 casts = damageDealt = damageTaken = 0;
                 reason = why;
@@ -185,6 +191,8 @@ namespace Pomapy
             public bool avoidEnemyFire;
             public double orbitDegrees;
             public float min, max;
+            public float? targetDistance;
+            public float? retreatTo;
             public bool configuredAttack;
             public SkillTarget target;
             public OffsetAim offsetAim;
@@ -193,23 +201,48 @@ namespace Pomapy
 
             public double RemainingOrbit(double accumulatedLeft) => orbitDegrees - (move == Move.StrafeLeft ? accumulatedLeft : -accumulatedLeft);
 
-            public Move Choose(double distance, bool canAttack, double accumulatedLeft = 0)
+            void UpdateBand(double distance, Memory memory)
             {
-                if (orbitDegrees > 0 && RemainingOrbit(accumulatedLeft) <= 0) return Move.Wait;
+                var currentBand = band ? this : null;
+                if (memory.lastBand != currentBand) memory.bandMotion = Move.Wait;
+                memory.lastBand = currentBand;
+                memory.bandTarget = null;
+                if (!band) return;
+
+                // Legacy bands ignore boundary drift. Single targets already include a movement tolerance.
+                const float stopTolerance = .001f;
+                float startMargin = targetDistance.HasValue ? 0f : .01f;
+                float inset = Mathf.Min(.04f, (max - min) * .25f);
+                float retreatStop = targetDistance ?? min + inset;
+                float approachStop = targetDistance ?? max - inset;
+                if (distance < min - startMargin) memory.bandMotion = Move.Retreat;
+                else if (distance > max + startMargin) memory.bandMotion = Move.Approach;
+
+                if (memory.bandMotion == Move.Retreat && distance < retreatStop - stopTolerance)
+                    memory.bandTarget = retreatStop;
+                else if (memory.bandMotion == Move.Approach && distance > approachStop + stopTolerance)
+                    memory.bandTarget = approachStop;
+                else memory.bandMotion = Move.Wait;
+            }
+
+            Move Choose(Observation observation, Memory memory, bool canAttack)
+            {
+                if (orbitDegrees > 0 && RemainingOrbit(memory.orbitLeftDegrees) <= 0) return Move.Wait;
                 if (strike && canAttack) return Move.BasicAttack;
-                if (!band || move != Move.Wait) return move;
-                return distance < min ? Move.Retreat : distance > max ? Move.Approach : Move.Wait;
+                if (retreatTo.HasValue) return observation.distance < retreatTo.Value ? Move.Retreat : Move.Wait;
+                return band && move == Move.Wait ? memory.bandMotion : move;
             }
 
             public Move SelectMove(FighterBuild build, Observation observation, Memory memory, out MovementDecision? flexible)
             {
                 bool canAttack = observation.attackReady && observation.InMeleeRange(build);
+                UpdateBand(observation.distance, memory);
                 flexible = null;
                 if (utility == null || (strike && canAttack))
                 {
                     memory.lastUtility = null;
                     memory.previousUtilityCandidate = null;
-                    return Choose(observation.distance, canAttack, memory.orbitLeftDegrees);
+                    return Choose(observation, memory, canAttack);
                 }
 
                 var previous = memory.lastUtility == utility ? memory.previousUtilityCandidate : null;
@@ -227,8 +260,10 @@ namespace Pomapy
                 return ready ? selected : onCooldown;
             }
 
-            public string Description => (utility?.Description ?? (band ? $"{min:0.##}~{max:0.##}m 유지" +
-                (move == Move.Wait ? "" : " + " + Label(move)) : waypoint?.Description ?? Label(move))) +
+            public string Description => (utility?.Description ?? (band ? (targetDistance.HasValue
+                ? $"{targetDistance.Value:0.###}m 유지" : $"{min:0.##}~{max:0.##}m 유지") +
+                (move == Move.Wait ? "" : " + " + Label(move)) :
+                retreatTo.HasValue ? $"{retreatTo.Value:0.##}m까지 후퇴 · 도착하면 대기" : waypoint?.Description ?? Label(move))) +
                 (orbitDegrees > 0 ? $" · 이 단계에서 {orbitDegrees:0.###}도 돌면 정지" : "") +
                 (strike ? " · 사거리와 쿨다운 충족 시 기본 공격 우선" : "") +
                 (holdFire ? " · 공격과 액티브 스킬 사용 금지" : holdSkill ? " · 액티브 스킬 사용 금지" : "");
@@ -257,7 +292,7 @@ namespace Pomapy
                 }
                 float range = skill ? SkillBuilds.MaxEnemyDistance(build.skill, target) : build.range;
                 string outside = ClosesToRange(onOutOfRange) ? $"{Label(onOutOfRange)} (상대와 {range:0.##}m까지)" : Label(onOutOfRange);
-                return $"{action} · 사거리 밖이면 {outside}, 사거리 안에서 재사용 중이면 {cooldown}";
+                return $"{action} · 사거리 {range:0.##}m 밖이면 {outside}, 사거리 안에서 재사용 중이면 {cooldown}";
             }
         }
 
@@ -493,20 +528,46 @@ namespace Pomapy
             var band = token as JObject;
             if (band?["goTo"] != null) return ParseWaypoint(band, build);
             if (band?["action"] != null) return ParseAttack(band, build);
-            Require(band != null, "목표 거리는 min, max 형식입니다.");
+            if (band?["retreatTo"] != null)
+            {
+                Fields(band, "retreatTo");
+                Require(Permitted(Move.Retreat, build), "이 빌드는 후퇴할 수 없습니다.");
+                result.move = Move.Retreat;
+                result.retreatTo = WaypointNumber(band["retreatTo"], .001, 2 * BattleSimulation.CourtRadius,
+                    "후퇴 목표는 경기장 대각선 길이 이내의 양수 거리입니다.");
+                return result;
+            }
+            Require(band != null, "목표 거리 또는 거리 범위를 확인하세요.");
             bool hasOrbit = band["orbit"] != null;
-            if (hasOrbit) Fields(band,"min","max","orbit"); else Fields(band,"min","max");
-            Require(IsNumber(token["min"]) && IsNumber(token["max"]) && (!hasOrbit || band["orbit"].Type == JTokenType.String), "거리·방향 형식을 확인하세요.");
-            var min = (double)token["min"];
-            var max = (double)token["max"];
-            Require(min >= 0 && min <= max && max >= build.range && max <= Math.Sqrt(208), "목표 거리 범위가 잘못되었거나 접근 한계보다 가깝습니다.");
+            bool hasTarget = band["targetDistance"] != null;
+            var fields = hasTarget ? new List<string> { "targetDistance" } : new List<string> { "min", "max" };
+            if (hasOrbit) fields.Add("orbit");
+            Fields(band, fields.ToArray());
+            Require(!hasOrbit || band["orbit"].Type == JTokenType.String, "거리·방향 형식을 확인하세요.");
+            if (hasTarget)
+            {
+                const float tolerance = .1f;
+                float target = WaypointNumber(band["targetDistance"], build.range, 2 * BattleSimulation.CourtRadius,
+                    "유지할 거리는 기본 공격 사거리부터 경기장 대각선 길이까지입니다.");
+                result.targetDistance = target;
+                result.min = Mathf.Max(0, target - tolerance);
+                result.max = Mathf.Min((float)(2 * BattleSimulation.CourtRadius), target + tolerance);
+            }
+            else
+            {
+                Require(IsNumber(band["min"]) && IsNumber(band["max"]), "거리 범위는 숫자로 지정하세요.");
+                var min = (double)band["min"];
+                var max = (double)band["max"];
+                Require(min >= 0 && min <= max && max >= build.range && max <= 2 * BattleSimulation.CourtRadius,
+                    "목표 거리 범위가 잘못되었거나 접근 한계보다 가깝습니다.");
+                result.min = (float)min;
+                result.max = (float)max;
+            }
             string orbit = hasOrbit ? (string)band["orbit"] : "none";
             Require(orbit == "none" || orbit == "left" || orbit == "right", "선회 방향은 left, right, none입니다.");
             result.move = orbit == "left" ? Move.StrafeLeft : orbit == "right" ? Move.StrafeRight : Move.Wait;
             Require(Permitted(Move.Approach,build) && Permitted(Move.Retreat,build) && Permitted(result.move,build), "거리 유지에 필요한 빌드 행동이 없습니다.");
             result.band = true;
-            result.min = (float)min;
-            result.max = (float)max;
             return result;
         }
 
@@ -739,6 +800,16 @@ namespace Pomapy
                 var memory = new Memory();
                 memory.Enter(stage, observation.tick, observation.travelled, "상황 예시");
                 results.Add($"{stages[stage].name}에서 {situation} → {ExampleDecision(build, observation, memory)}");
+            }
+
+            int hitRun = ContextStage(Move.Retreat, "recentHit");
+            if (hitRun >= 0)
+            {
+                var o = ExampleDuel(build, 1, build.range, true, neutral.skillReady);
+                o.tick = neutral.tick;
+                Add(hitRun, "기본 공격 사거리 안, 아직 적중 기록 없음", o);
+                o.recentHit = true;
+                Add(hitRun, "같은 위치에서 방금 내 공격을 적중시킴", o);
             }
 
             int offsetStage = Array.FindIndex(stages, stage => stage.rules.Any(rule => rule.intent.offsetAim != null));

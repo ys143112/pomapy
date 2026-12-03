@@ -93,6 +93,29 @@ public class MatchTests
         log.Add(new[]{new BattleEvent{kind="Miss"}});
         CollectionAssert.AreEqual(new[]{"Miss"},System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(log.Since(seen),e=>e.kind)));
     }
+    [Test] public void AutomaticSkillOriginStaysInServerLog()
+    {
+        const string autoCast = "{\"version\":2,\"skillPolicy\":\"Auto\",\"global\":[],\"stages\":[{\"name\":\"교전\",\"next\":[],\"rules\":[{\"all\":[],\"do\":\"Wait\"}]}]}";
+        object serverCast = null;
+        var match = new MatchController(new FighterBuild { skill = SkillBuild.Pyromancer }, new FighterBuild(),
+            (_, name, _, detail) => { if (name == "SkillCast") serverCast = detail; });
+        Draft(match, 0, autoCast);
+        Draft(match, 1, Press);
+        Assert.IsTrue(match.Confirm(0, 1));
+        Assert.IsTrue(match.Confirm(1, 1));
+        match.State.seats[0].x = 0;
+        match.State.seats[1].x = 3;
+        match.Step();
+
+        Assert.IsNotNull(serverCast);
+        Assert.AreEqual(true, serverCast.GetType().GetProperty("automatic")?.GetValue(serverCast));
+        var publicCast = Array.Find(match.TakeEvents(), e => e.kind == "SkillCast");
+        Assert.IsNotNull(publicCast);
+        Assert.IsNull(publicCast.detail.GetType().GetProperty("automatic"));
+        var opponentView = match.State.ViewFor(1).seats[0];
+        Assert.AreEqual(SkillBuilds.ActionLabel(SkillBuild.Pyromancer), opponentView.action);
+        Assert.AreEqual(opponentView.action, opponentView.selected);
+    }
     [Test] public void StepReportsOutcomeWithoutFinishing()
     {
         int ends=0;

@@ -31,6 +31,41 @@ public class TacticalPlanTests
         return m;
     }
 
+    [TestCase(1.60f, 1.55f, 60)]
+    [TestCase(1.50f, 1.50f, 50)]
+    public void EachFighterUsesItsOwnBasicAttackRange(float startDistance, float expectedDistance, int expectedAttackerHp)
+    {
+        var match = new MatchController(new FighterBuild { range = 1.55f }, new FighterBuild { range = 1.50f });
+        Draft(match, 0, Single("'Approach'", strike: true));
+        Draft(match, 1, Single("{'action':'BasicAttack','onOutOfRange':'Wait','onCooldown':'Wait'}"));
+        Assert.IsTrue(match.Confirm(0, 1));
+        Assert.IsTrue(match.Confirm(1, 1));
+        var attacker = match.State.seats[0];
+        var defender = match.State.seats[1];
+        attacker.x = 0;
+        defender.x = startDistance;
+
+        for (int i = 0; i < 5; i++) match.Step();
+
+        Assert.AreEqual(50, defender.hp);
+        Assert.AreEqual(expectedAttackerHp, attacker.hp);
+        Assert.That(defender.x - attacker.x, Is.EqualTo(expectedDistance).Within(.001f));
+        var playerView = match.State.ViewFor(0);
+        Assert.AreEqual(1.55f, playerView.seats[0].meleeRange);
+        Assert.AreEqual(1.50f, playerView.seats[1].meleeRange);
+    }
+
+    [TestCase(2.95f, 2.95f)]
+    [TestCase(2.8f, 3f)]
+    [TestCase(3.2f, 3f)]
+    public void RequestedDistanceUsesMovementToleranceAndCorrectsTowardTarget(float start, float expected)
+    {
+        var match = Start(Single("{'targetDistance':3}"), Wait, start);
+        StringAssert.Contains("3m 유지", match.State.seats[0].preview);
+        for (int i = 0; i < 20; i++) match.Step();
+        Assert.That(match.State.seats[1].x - match.State.seats[0].x, Is.EqualTo(expected).Within(.002f));
+    }
+
     [TestCase(0)]
     [TestCase(1)]
     public void PursuerAndRunnerUseTheirOwnMovementSpeed(int pursuer)
@@ -124,6 +159,57 @@ public class TacticalPlanTests
         for(int i=0;i<150;i++) m.Step();
         Assert.That(Vector2.Distance(new Vector2(a.x,a.z),Vector2.zero),Is.InRange(2.899f,3.101f));
         Assert.AreEqual(40,b.hp);
+    }
+
+    [Test] public void ConditionalRetreatStopsAtTargetAndNeverClosesIn()
+    {
+        string plan = Single("'Wait'").Replace("'rules':[", "'rules':[{'all':[['hpRatio','<',0.3]],'do':{'retreatTo':3}},");
+        var match = Start(plan, Wait, 2.98f);
+        var a = match.State.seats[0];
+        var b = match.State.seats[1];
+        a.hp = 18;
+        match.Step();
+        Assert.AreEqual(Move.Wait, a.actualMove);
+        a.hp = 17;
+        match.Step();
+        Assert.AreEqual(Move.Retreat, a.actualMove);
+        Assert.AreEqual(3f, b.x - a.x, .0002f);
+        match.Step();
+        Assert.AreEqual(Move.Wait, a.actualMove);
+        b.x = 4f;
+        match.Step();
+        Assert.AreEqual(Move.Wait, a.actualMove);
+    }
+
+    [TestCase(2.975f)]
+    [TestCase(3.025f)]
+    public void TwoFightersShareTheCorrectionTowardTheSameDistance(float start)
+    {
+        string plan = Single("{'min':3,'max':3}");
+        var match = Start(plan, plan, start);
+        var a = match.State.seats[0];
+        var b = match.State.seats[1];
+        match.Step();
+        Assert.AreEqual(3f, b.x - a.x, .0002f);
+        for (int i = 0; i < 10; i++)
+        {
+            match.Step();
+            Assert.AreEqual(Move.Wait, a.actualMove);
+            Assert.AreEqual(Move.Wait, b.actualMove);
+        }
+    }
+
+    [Test] public void SmallOrbitDriftDoesNotRestartTheOtherFightersDistanceCorrection()
+    {
+        const float distance = 2.895f;
+        var match = Start(Single("{'min':2.9,'max':3.1,'orbit':'left'}"), Single("{'min':2.9,'max':3.1}"), distance);
+        var a = match.State.seats[0];
+        var b = match.State.seats[1];
+        a.x = -distance;
+        b.x = 0;
+        for (int i = 0; i < 120; i++) match.Step();
+        Assert.AreEqual(0f, b.travelled, .0001f);
+        Assert.AreEqual(Move.StrafeLeft, a.actualMove);
     }
     [TestCase(false,30)]
     [TestCase(true,40)]

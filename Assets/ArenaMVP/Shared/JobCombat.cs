@@ -114,7 +114,9 @@ namespace Pomapy
                 job.endFlight = -1;
             }
             if (s.skill == SkillBuild.Knight) job.guardUntil = tick + SkillBuilds.GuardTicks;
-            Record("SkillCast", p, new { build = s.skill.ToString(), job.fromX, job.fromZ, job.toX, job.toZ, job.nextCast, automatic });
+            string build = s.skill.ToString();
+            Record("SkillCast", p, new { build, job.fromX, job.fromZ, job.toX, job.toZ, job.nextCast },
+                logDetail: new { build, job.fromX, job.fromZ, job.toX, job.toZ, job.nextCast, automatic });
         }
 
         void AdvanceJobs(int p)
