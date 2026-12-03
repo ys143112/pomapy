@@ -123,6 +123,9 @@ namespace Pomapy
                 case "build": match.ChooseBuild(p, c.skill); break;
                 case "lockAnimal": match.LockAnimal(p, c.text, c.skill); break;
                 case "edit": if (match.OpenEdit(p)) accumulator = 0; break;
+                case "draftBuild":
+                    if (match.ChooseDraftBuild(p, c.revision, c.skill)) jobIds[p]++;
+                    break;
                 case "keep":
                     if (match.RestoreActive(p, c.revision)) jobIds[p]++;
                     break;
@@ -139,7 +142,7 @@ namespace Pomapy
                         {
                             if (match.EndDraft(c.matchId, c.phaseId, p, c.revision, json, error)) dirty = true;
                         };
-                        startJob(compile(c.text, match.Builds[p], completed, cancelled));
+                        startJob(compile(c.text, match.BuildForDraft(p), completed, cancelled));
                     }
                     break;
             }

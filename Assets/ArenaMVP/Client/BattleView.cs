@@ -38,6 +38,8 @@ namespace Pomapy
         {
             public InputField field;
             public Button recommend, interpret, confirm, keep;
+            public ChoiceTile[] builds;
+            public Text build;
             public Text preview, title;
             public ScrollRect scroll;
         }

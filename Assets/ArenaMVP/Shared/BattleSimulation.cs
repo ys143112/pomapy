@@ -60,6 +60,25 @@ namespace Pomapy
             if (!startAfterStrike[p]) StartStrategy(p);
         }
 
+        public void ApplyBuild(int p, SkillBuild choice)
+        {
+            var seat = State.seats[p];
+            var previous = seat.skill;
+            // Keep the shared cooldown and effects already inflicted on this fighter.
+            // Casts owned by the old build cannot carry over using the new build's job state.
+            seat.job = new JobState
+            {
+                nextCast = seat.job.nextCast,
+                burnLeft = seat.job.burnLeft,
+                nextBurn = seat.job.nextBurn,
+                slowUntil = seat.job.slowUntil
+            };
+            seat.lastSkillTick = -1000;
+            seat.lastDischargeDistance = seat.travelled;
+            seat.skill = Builds[p].skill = choice;
+            match.Record("BuildChanged", p, new { previous, choice, seat.job.nextCast });
+        }
+
         struct Decision
         {
             public Move selected, actual;
