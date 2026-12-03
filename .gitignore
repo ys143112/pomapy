@@ -129,3 +129,7 @@ InitTestScene*.unity*
 
 # Server API keys (ServerSettings) - never commit
 pomapy-server.json
+
+# Optional renders generated locally from installed Asset Store packs
+/Assets/ArenaMVP/Art/UI/LocalCaptures/
+/Assets/ArenaMVP/Art/UI/LocalCaptures.meta

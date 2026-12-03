@@ -8,14 +8,14 @@ using Object = UnityEngine.Object;
 
 public static class ArenaCardCamera
 {
-    const string Art = "Assets/ArenaMVP/Interface/";
+    const string Art = "Assets/ArenaMVP/Art/UI/LocalCaptures/Resources/PomapyCaptures/";
     const int Cell = 320;
 
     [MenuItem("Pomapy/Art/Recapture Animal Portraits and Arena")]
     public static void Capture()
     {
         var animals = new FighterDefinition[6];
-        foreach (var guid in AssetDatabase.FindAssets("t:FighterDefinition", new[] { "Assets/ArenaMVP/Data" }))
+        foreach (var guid in AssetDatabase.FindAssets("t:FighterDefinition", new[] { "Assets/ArenaMVP/Data/Characters" }))
         {
             var entry = AssetDatabase.LoadAssetAtPath<FighterDefinition>(AssetDatabase.GUIDToAssetPath(guid));
             int slot = BattleView.PortraitIndex(entry.animalId);
@@ -51,7 +51,7 @@ public static class ArenaCardCamera
                 finally { Object.DestroyImmediate(actor); }
             }
             sheet.Apply();
-            var meadow = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/ArenaMVP/Prefabs/Creekside Clearing.prefab");
+            var meadow = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/ArenaMVP/Prefabs/Arena/Creekside Clearing.prefab");
             if (!meadow) throw new InvalidOperationException("경기장 프리팹을 찾을 수 없습니다.");
             studio.InstantiatePrefabInScene(meadow);
             Normalise(Spawn(studio,animals[0]),new Vector3(.7f,0,-.6f),Quaternion.Euler(0,123,0),1.1f);
@@ -66,14 +66,14 @@ public static class ArenaCardCamera
             var banner = Photograph(studio,1440,480);
             try
             {
+                Directory.CreateDirectory(Art);
                 File.WriteAllBytes(Art+"Animal Portraits.png",sheet.EncodeToPNG());
                 File.WriteAllBytes(Art+"Creekside Duel.png",banner.EncodeToPNG());
             }
             finally { Object.DestroyImmediate(banner); }
         }
         finally { Object.DestroyImmediate(sheet); studio.Cleanup(); }
-        AssetDatabase.ImportAsset(Art+"Animal Portraits.png");
-        AssetDatabase.ImportAsset(Art+"Creekside Duel.png");
+        AssetDatabase.Refresh();
         Debug.Log("포마피 동물 초상화와 경기장 배경을 촬영했습니다.");
     }
 
