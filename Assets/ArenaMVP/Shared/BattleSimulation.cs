@@ -22,9 +22,9 @@ namespace Pomapy
         readonly List<BattleEvent> events = new List<BattleEvent>();
 
         // Every battle record is also an event for the clients, except the per-tick decision trace.
-        void Record(string name, int p, object detail)
+        void Record(string name, int p, object detail, object logDetail = null)
         {
-            match.Record(name, p, detail);
+            match.Record(name, p, logDetail ?? detail);
             if (name == "Decision") return;
             if (events.Count >= 256) events.RemoveAt(0); // shortcut: drops the oldest if nobody drains; fine for a 2-player view.
             events.Add(new BattleEvent { tick = State.combatTick, player = p, kind = name, detail = detail });
@@ -68,6 +68,7 @@ namespace Pomapy
             public Vector2 castPoint;
             public Vector2? aimApproach;
             public float approachRange;
+            public float? bandTarget;
             public Vector2 previousEnemyStep;
             public Vector2 orbitPivot;
             public Vector2? waypoint;
@@ -112,7 +113,8 @@ namespace Pomapy
                 position = position, enemyPosition = new Vector2(enemy.x, enemy.z), previousEnemyStep = new Vector2(enemy.stepX, enemy.stepZ),
                 duelStart = duelStarts[p],
                 hpRatio = (double)s.hp / s.maxHp, enemyHpRatio = (double)enemy.hp / enemy.maxHp, distance = distance, tick = tick,
-                enemyHp = enemy.hp, activeSkillsAllowed = strategy.ActiveSkillPolicy != Strategy.SkillPolicy.Disabled,
+                enemyHp = enemy.hp, missingHp = s.maxHp - s.hp,
+                activeSkillsAllowed = strategy.ActiveSkillPolicy != Strategy.SkillPolicy.Disabled,
                 centerDistance = position.magnitude, wallDistance = Mathf.Min(CourtHalfWidth - Mathf.Abs(s.x), CourtHalfDepth - Mathf.Abs(s.z)),
                 travelled = s.travelled,
                 recentHit = tick < s.recentUntil, recentMiss = Recent(s.lastMiss), recentDamage = Recent(s.lastImpactTick) && s.lastDamageTaken > 0,
@@ -142,18 +144,20 @@ namespace Pomapy
             {
                 intent = strategy.Evaluate(observation,memory[p],out s.stage,out rule);
                 s.stageReason = memory[p].reason;
+                observation.activeSkillsAllowed &= !intent.holdFire && !intent.holdSkill;
                 selected = intent.SelectMove(b, observation, memory[p], out flexible);
             }
             else selected = strategy.Select(observation.hpRatio,distance,observation.recentHit,out rule,attackReady);
             var d = new Decision {
-                selected = selected, rule = rule, intent = intent, orbitPivot = observation.enemyPosition, flexible = flexible
+                selected = selected, rule = rule, intent = intent, orbitPivot = observation.enemyPosition,
+                bandTarget = memory[p].bandTarget, flexible = flexible
             };
             if (!Strategy.Permitted(selected,b) || s.windupUntil >= 0 || s.job.castUntil > State.combatTick)
                 d.actual = Move.Wait;
             else
                 d.actual = Strategy.ResolveMove(intent, selected, b, observation, out d.approachRange, out d.aimApproach, flexible);
-            if (s.windupUntil < 0 && s.job.castUntil <= tick && strategy.ActiveSkillPolicy == Strategy.SkillPolicy.Auto &&
-                TryChooseAutomaticSkill(s, observation, d.actual, out var automaticTarget))
+            if (s.windupUntil < 0 && s.job.castUntil <= tick &&
+                strategy.TryAutomaticSkill(intent, b, observation, d.actual, out var automaticTarget))
             {
                 d.actual = Move.UseSkill;
                 d.castPoint = automaticTarget;
@@ -162,8 +166,9 @@ namespace Pomapy
             }
             if (d.actual == Move.UseSkill)
             {
-                var target = intent?.target ?? SkillBuilds.DefaultTarget(s.skill);
-                d.castPoint = intent?.offsetAim?.Point(position, observation.enemyPosition, observation.previousEnemyStep) ??
+                var skill = intent?.skillWhenReady ?? intent;
+                var target = skill?.target ?? SkillBuilds.DefaultTarget(s.skill);
+                d.castPoint = skill?.offsetAim?.Point(position, observation.enemyPosition, observation.previousEnemyStep) ??
                     CastPoint(s.skill, target, position, observation.enemyPosition, observation.previousEnemyStep);
             }
             if (d.actual == Move.GoTo)
@@ -297,7 +302,42 @@ namespace Pomapy
             return InsideCourt(start + radial * (Mathf.Cos(angle) - 1f) + tangent * (radius * Mathf.Sin(angle)));
         }
 
-        void ApplyMotion(int p, ref Decision d, Move other, Vector2 toward, Vector2 opponent, float distance)
+        float MovementStep(int p) => Builds[p].moveSpeed *
+            (State.combatTick < State.seats[p].job.slowUntil ? SkillBuilds.FrostSpeed : 1f) / Hz;
+
+        static float DistanceCorrection(Decision decision, float distance)
+        {
+            if (decision.bandTarget is float target)
+            {
+                float error = distance - target;
+                if (IsStrafe(decision.actual) || (error < 0 && decision.actual == Move.Retreat) ||
+                    (error > 0 && decision.actual == Move.Approach)) return error;
+            }
+            if (decision.actual == Move.Retreat && decision.intent?.retreatTo is float retreatTo)
+                return Mathf.Min(0f, distance - retreatTo);
+            return 0f;
+        }
+
+        static float RadialStep(Decision decision, float correction, float maxStep)
+        {
+            if (IsStrafe(decision.actual)) maxStep *= .8f;
+            return Mathf.Clamp(correction, -maxStep, maxStep);
+        }
+
+        float SharedCorrectionScale(int first, Decision lead, Decision follow, float distance)
+        {
+            float leadError = DistanceCorrection(lead, distance);
+            float followError = DistanceCorrection(follow, distance);
+            if (leadError * followError <= 0f) return 1f;
+
+            // Both decisions used the same gap. Spend it once, stopping at the nearer target.
+            float gap = Mathf.Min(Mathf.Abs(leadError), Mathf.Abs(followError));
+            float proposed = Mathf.Abs(RadialStep(lead, leadError, MovementStep(first))) +
+                Mathf.Abs(RadialStep(follow, followError, MovementStep(1 - first)));
+            return proposed > gap ? gap / proposed : 1f;
+        }
+
+        void ApplyMotion(int p, ref Decision d, Move other, Vector2 toward, Vector2 opponent, float distance, float correctionScale)
         {
             var s = State.seats[p];
             var b = Builds[p];
@@ -315,17 +355,13 @@ namespace Pomapy
             }
             s.stepX = s.stepZ = 0;
             Vector2 end;
-            float speedScale = State.combatTick < s.job.slowUntil ? SkillBuilds.FrostSpeed : 1f;
-            float maxStep = b.moveSpeed * speedScale / Hz;
-            if (d.intent != null && d.intent.band && d.actual != Move.Wait && d.actual != Move.BasicAttack)
+            float maxStep = MovementStep(p);
+            if (d.intent != null && d.intent.band && (d.actual is Move.Approach or Move.Retreat || IsStrafe(d.actual)))
             {
-                // Share one speed budget between radius correction and orbiting.
-                float error = distance - Mathf.Clamp(distance,d.intent.min,d.intent.max);
-                float radial = Mathf.Clamp(error,-maxStep,maxStep);
+                float radial = RadialStep(d, DistanceCorrection(d, distance), maxStep) * correctionScale;
                 if (radial > 0) radial = Mathf.Min(radial, Mathf.Max(0,distance-b.range));
                 if (IsStrafe(d.actual))
                 {
-                    radial = Mathf.Clamp(radial,-.8f*maxStep,.8f*maxStep);
                     float fraction = maxStep > 0 ? radial / maxStep : 0;
                     float lateral = maxStep * Mathf.Sqrt(Mathf.Max(0,1-fraction*fraction));
                     end = StrafePosition(start + toward*radial,opponent,toward,d.actual,other,lateral);
@@ -341,7 +377,11 @@ namespace Pomapy
             }
             else if (d.actual == Move.Retreat)
             {
-                float step = d.flexible?.retreatRange is float limit ? Mathf.Min(maxStep, Mathf.Max(0, limit - distance)) : maxStep;
+                float step = maxStep;
+                if (d.intent?.retreatTo.HasValue == true)
+                    step = -RadialStep(d, DistanceCorrection(d, distance), maxStep) * correctionScale;
+                else if (d.flexible?.retreatRange is float limit)
+                    step = Mathf.Min(maxStep, Mathf.Max(0, limit - distance));
                 end = step > 0 ? RetreatPosition(p, start, -toward, opponent, step) : start;
             }
             else if (IsStrafe(d.actual)) end = StrafePosition(start, opponent, toward, d.actual, other, maxStep);
@@ -369,7 +409,8 @@ namespace Pomapy
         {
             var leadMove = lead.actual;
             bool updatePursuit = ApproachAfter(follow, lead);
-            ApplyMotion(first, ref lead, follow.actual, toward, otherStart, distance);
+            float correctionScale = updatePursuit ? 1f : SharedCorrectionScale(first, lead, follow, distance);
+            ApplyMotion(first, ref lead, follow.actual, toward, otherStart, distance, correctionScale);
             if (updatePursuit)
             {
                 var runner = State.seats[first];
@@ -379,7 +420,7 @@ namespace Pomapy
                 if (distance > 0) toward = delta / distance;
                 leadMove = Move.Wait; // The gap already includes all movement from the leader.
             }
-            ApplyMotion(1-first, ref follow, leadMove, -toward, start, distance);
+            ApplyMotion(1-first, ref follow, leadMove, -toward, start, distance, correctionScale);
         }
 
 
@@ -557,6 +598,7 @@ namespace Pomapy
             if (d.actual == Move.UseSkill) memory[p].casts++;
             s.selected = d.selected == Move.UseSkill ? SkillBuilds.ActionLabel(s.skill) : Strategy.Label(d.selected);
             if (d.selected == Move.GoTo) s.selected = d.intent.waypoint.Description;
+            else if (d.intent?.retreatTo.HasValue == true) s.selected = d.intent.Description;
             else if (d.selected == Move.UseSkill && d.intent?.offsetAim != null) s.selected += " · " + d.intent.TargetLabel;
             else if (d.intent != null && d.intent.orbitDegrees > 0)
             {
@@ -566,13 +608,18 @@ namespace Pomapy
             if (d.intent?.avoidEnemyFire == true) s.selected += " · 불장판 우회";
             if (d.flexible.HasValue) s.selected += " · 상황 판단 · " + d.flexible.Value.Label;
             s.action = d.actual == Move.UseSkill ? SkillBuilds.ActionLabel(s.skill) : Strategy.Label(d.actual);
-            if (d.automaticSkill) s.action += " · 자동";
             s.rule = d.rule;
+            float meleeRange = Builds[p].range;
+            bool attackReady = State.combatTick >= s.nextAttack;
+            bool inMeleeRange = distance <= meleeRange + .00001f;
             if (d.actual == Move.BasicAttack)
                 s.nextAttack = State.combatTick + Builds[p].interval;
             string utilityCandidate = d.flexible?.candidate?.ToString();
             float? utilityScore = utilityCandidate == null ? null : d.flexible?.score;
-            Record("Decision", p, new { s.hp, distance, distanceAfter = after, s.stage, s.stageReason, hitsDealt = memory[p].hits, hitsTaken = memory[p].taken, stageTicks = State.combatTick - memory[p].entered, rule = d.rule, selected = d.selected.ToString(), actual = d.actual.ToString(), intent = s.selected, utilityCandidate, utilityScore });
+            Record("Decision", p, new { s.hp, distance, distanceAfter = after, meleeRange, inMeleeRange, attackReady,
+                s.stage, s.stageReason, hitsDealt = memory[p].hits, hitsTaken = memory[p].taken,
+                stageTicks = State.combatTick - memory[p].entered, rule = d.rule, selected = d.selected.ToString(),
+                actual = d.actual.ToString(), intent = s.selected, utilityCandidate, utilityScore });
         }
     }
 }

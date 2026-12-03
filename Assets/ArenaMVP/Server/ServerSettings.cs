@@ -13,6 +13,9 @@ namespace Pomapy
     public static class ServerSettings
     {
         public const string FileName = "pomapy-server.json";
+        public const string StrategyTraceKey = "POMAPY_STRATEGY_TRACE";
+        public static string StrategyTraceDirectory => Path.Combine(Application.persistentDataPath, "StrategyTrace");
+        public static bool StrategyTraceEnabled => bool.TryParse(Get(StrategyTraceKey), out bool enabled) && enabled;
 
         public static string FilePath
         {

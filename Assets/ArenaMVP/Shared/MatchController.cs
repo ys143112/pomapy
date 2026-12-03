@@ -48,6 +48,7 @@ namespace Pomapy
                 else
                 {
                     seat.animalName = Builds[p].name;
+                    seat.meleeRange = Builds[p].range;
                     seat.skill = Builds[p].skill;
                     seat.hp = seat.maxHp = Builds[p].maxHp;
                 }
@@ -66,6 +67,7 @@ namespace Pomapy
             Builds[p].skill = seat.skill;
             seat.animalId = animal.animalId;
             seat.animalName = animal.build.name;
+            seat.meleeRange = Builds[p].range;
             seat.hp = seat.maxHp = Builds[p].maxHp;
         }
 
